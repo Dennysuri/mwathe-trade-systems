@@ -382,7 +382,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         const accountRisk = evaluateAccountRisk({ balance: accountBalanceRef.current, sessionPL: sessionPLRef.current, targetProfit, stopLoss, nextStake: currentStakeRef.current })
         if (!accountRisk.allowEntry) {
           if (accountRisk.balanceUnavailable) { if (!balanceWaitLoggedRef.current) addLog('Waiting for account balance confirmation.'); balanceWaitLoggedRef.current = true; await new Promise(resolve => setTimeout(resolve, 1000)); continue }
-          addLog('Risk limit reached; new entries stopped.'); isRunningRef.current = false; setIsRunning(false); break
+          addLog(`${accountRisk.message}; new entries stopped.`); isRunningRef.current = false; setIsRunning(false); break
         }
         balanceWaitLoggedRef.current = false
         lastResearchNoticeRef.current = ''
@@ -512,7 +512,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     lastCalibrationNoticeRef.current = ''
     balanceWaitLoggedRef.current = false
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConfluenceScore(0)
-    addLog(`Bot started — monitoring 13 markets. Selected: ${tradeType}${subTradeType ? ` / ${subTradeType}` : ''}. ${accountType === 'demo' ? 'Demo trades will validate this exact profile.' : 'Real entries require 200 qualifying demo outcomes.'}`); runTradeCycle()
+    addLog(`Bot started — monitoring 13 markets. Selected: ${tradeType}${subTradeType ? ` / ${subTradeType}` : ''}. ${accountType === 'demo' ? 'Demo trades will validate this exact profile.' : 'Real entries require validated demo evidence for this contract setup.'}`); runTradeCycle()
   }
 
   const stopBot = () => { isRunningRef.current = false; setIsRunning(false); addLog('New entries stopped; live research continues.') }
