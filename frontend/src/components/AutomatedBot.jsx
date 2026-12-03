@@ -462,7 +462,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           addLog(`${accountRisk.message}; new entries stopped.`); isRunningRef.current = false; setIsRunning(false); break
         }
         balanceWaitLoggedRef.current = false
-        lastResearchNoticeRef.current = ''
         setBestMarket(currentTarget.marketName); setConfluenceScore(currentTarget.score)
         
         // Reprice a bounded number of times because payout can vary with stake.
@@ -545,7 +544,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         if (isWin) {
           winsRef.current += 1
           consecutiveLossesRef.current = 0
-          lastResearchNoticeRef.current = ''
         } else {
           lossesRef.current += 1
           consecutiveLossesRef.current++
