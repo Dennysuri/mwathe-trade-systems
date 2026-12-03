@@ -313,7 +313,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
                   || msg.proposal_open_contract?.contract_id !== contract_id) return
               if (msg.subscription?.id) monitor.subscriptionId = msg.subscription.id
               const contract = msg.proposal_open_contract
-              if (contract.is_sold) {
+              if (contract.is_sold || contract.is_expired) {
                 monitor.settled = true
                 socket.removeEventListener('message', monitor.handler)
                 if (monitor.subscriptionId && socket.readyState === WebSocket.OPEN) {
