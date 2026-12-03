@@ -63,7 +63,7 @@ export function buildStrategyProfiles(selectedConfig = {}) {
     };
   });
   // Include a user-selected duration even when it is outside the discovery ladder.
-  if (selectedConfig.tradeType && selectedConfig.timeframeUnit
+  if (selectedConfig.tradeType && selectedConfig.timeframeUnit && selectedConfig.timeframeUnit !== 'Auto'
       && Number.isFinite(Number(selectedConfig.duration)) && Number(selectedConfig.duration) > 0
       && !profiles.some(p => p.tradeType === selectedConfig.tradeType
         && p.subTradeType === (selectedConfig.subTradeType || '')
