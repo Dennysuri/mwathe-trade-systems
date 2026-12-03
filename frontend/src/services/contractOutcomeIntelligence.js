@@ -26,11 +26,9 @@ const wilsonLowerBound = (wins, trades, z = 1.96) => {
 };
 
 const forwardProfile = (signal, currency = 'USD') => {
-  // Forward evidence is pooled across the 13 monitored markets, but never
-  // across different contract rules, barriers, durations, or quote currencies.
-  const profile = contractProfile(signal).split('|');
-  profile[0] = 'all-monitored-markets';
-  return [profile.join('|'), currency || 'USD', signal.multiplier ?? 'na', signal.growthRate ?? 'na', signal.takeProfit ?? 'na', signal.contractStopLoss ?? 'na'].join('|');
+  // Keep forward evidence isolated by market as well as exact contract settings.
+  // A pattern observed on one volatility index must never validate another index.
+  return [contractProfile(signal), currency || 'USD', signal.multiplier ?? 'na', signal.growthRate ?? 'na', signal.takeProfit ?? 'na', signal.contractStopLoss ?? 'na'].join('|');
 };
 
 const read = () => {
