@@ -5,6 +5,7 @@ import { evaluateStrategyEnsemble, validateEntryWindow } from '../services/strat
 import { recordContractOutcome } from '../services/contractOutcomeIntelligence'
 import { evaluateAccountRisk, getAdaptiveStrategyStatus, getContractDifficulty, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
 import { advancePaperTrials, beginPaperTrial, getPaperForwardSummary } from '../services/paperForwardCalibration'
+import { evaluateAutoExit } from '../services/autoExitManager'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -72,6 +73,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const lastLiveTickAtRef = useRef({})
   const pendingProposalRef = useRef(null)
   const pendingEntryRef = useRef(null)
+  const autoExitRequestedRef = useRef(new Set())
   const contractUnavailableUntilRef = useRef({})
   const sessionRef = useRef({totalTrades:0,wins:0,losses:0,lossStreak:0,stake:0.35,pl:0})
   const configRef = useRef({stake,targetProfit,stopLoss})
@@ -172,7 +174,35 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
               }
             }
             if (msg.msg_type === 'buy') { if (msg.error) { addLog(`❌ Buy failed: ${msg.error.message || 'Deriv rejected the purchase'}`); setCurrentContract(null); if (isRunningRef.current) nextTradeTimer.current=setTimeout(()=>executeTrade(),3000) } else { setCurrentContract({ id: msg.buy.contract_id }); addLog(`✅ Contract: ${msg.buy.contract_id}`); websocket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: msg.buy.contract_id, subscribe: 1, req_id: Date.now() })) } }
-            if (msg.msg_type === 'proposal_open_contract') { if (!msg.error && msg.proposal_open_contract) { const contract = msg.proposal_open_contract; if (contract.is_sold) { handleContractResult(parseFloat(contract.profit)); setCurrentContract(null) } else setCurrentPL(parseFloat(contract.profit || 0)) } }
+            if (msg.msg_type === 'proposal_open_contract') {
+              if (!msg.error && msg.proposal_open_contract) {
+                const contract = msg.proposal_open_contract
+                if (contract.is_sold || contract.is_expired) {
+                  handleContractResult(parseFloat(contract.profit))
+                  setCurrentContract(null)
+                  autoExitRequestedRef.current.delete(contract.contract_id)
+                } else {
+                  const activeConfig = configRef.current
+                  const exit = evaluateAutoExit({
+                    contract,
+                    sessionPL: sessionRef.current.pl,
+                    targetProfit: activeConfig.targetProfit,
+                    stopLoss: activeConfig.stopLoss
+                  })
+                  setCurrentPL(exit.projectedPL ?? parseFloat(contract.profit || 0))
+                  if (exit.action === 'sell' && !autoExitRequestedRef.current.has(contract.contract_id)) {
+                    autoExitRequestedRef.current.add(contract.contract_id)
+                    addLog(`AUTO exit: configured ${exit.reason} reached; closing contract ${contract.contract_id}.`)
+                    websocket.send(JSON.stringify({ ...exit.request, req_id: Date.now() }))
+                  } else if (exit.action === 'settle' && isRunningRef.current) {
+                    addLog(`AUTO exit: configured ${exit.reason} reached; contract cannot be sold early and will settle under Deriv rules.`)
+                    isRunningRef.current = false
+                    setIsRunning(false)
+                    if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current)
+                  }
+                }
+              }
+            }
           } catch (e) { console.error(e) }
         }
         websocket.onerror = () => addLog('❌ WS Error')
@@ -308,7 +338,17 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
 
   const startBot = () => { setValidationError(''); if (!ws || ws.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); marketCooldownUntilRef.current={}; recentOutcomesRef.current=[]; performanceCooldownUntilRef.current=0; performanceRecoveryUntilRef.current=0; lastPerformancePauseNoticeRef.current=0; sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; lastLiveTickAtRef.current={}; MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); nextTradeTimer.current = setTimeout(() => { if (isRunningRef.current) executeTrade() }, 3000) }
   const stopBot = () => { setIsRunning(false); isRunningRef.current = false; if (nextTradeTimer.current) { clearTimeout(nextTradeTimer.current); nextTradeTimer.current = null }; addLog(`⏹️ AI stopped new entries; any open contract remains monitored until settlement.`) }
-  const resetBot = () => { if (isRunningRef.current) return; setLogs([]); try { localStorage.removeItem('mwathe:autod-ai-logs:v1') } catch {}; shouldAutoScrollRef.current=true; setValidationError('') }
+  const resetBot = () => {
+    if (isRunningRef.current || currentContract) return
+    sessionRef.current = {totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake)||0.35,pl:0}
+    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(parseFloat(stake)||0.35)
+    recentOutcomesRef.current = []; marketCooldownUntilRef.current = {}; autoExitRequestedRef.current.clear()
+    performanceCooldownUntilRef.current = 0; performanceRecoveryUntilRef.current = 0; lastPerformancePauseNoticeRef.current = 0
+    setLogs([])
+    try { localStorage.removeItem('mwathe:autod-ai-logs:v1') } catch {}
+    shouldAutoScrollRef.current=true
+    setValidationError('')
+  }
   const rules = TIMEFRAME_RULES[tradeType]; const winRate = totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : '0.0'
   if (!isAuthenticated) {
     return (
@@ -353,7 +393,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     <div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Next</p><p className="text-orange-400 font-bold text-xs">{currentStake.toFixed(2)}</p></div>
   </div>
 </div>
-      <div className="grid grid-cols-3 gap-2 flex-shrink-0 mb-2"><button onClick={startBot} disabled={isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning ? 'bg-gray-800 text-gray-500' : 'bg-green-500 text-black'}`}><Play size={14} /> Run</button><button onClick={stopBot} disabled={!isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${!isRunning ? 'bg-gray-800 text-gray-500' : 'bg-red-500 text-white'}`}><Square size={14} /> Stop</button><button onClick={resetBot} disabled={isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14} /> Reset</button></div>
+      <div className="grid grid-cols-3 gap-2 flex-shrink-0 mb-2"><button onClick={startBot} disabled={isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning ? 'bg-gray-800 text-gray-500' : 'bg-green-500 text-black'}`}><Play size={14} /> Run</button><button onClick={stopBot} disabled={!isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${!isRunning ? 'bg-gray-800 text-gray-500' : 'bg-red-500 text-white'}`}><Square size={14} /> Stop</button><button onClick={resetBot} disabled={isRunning || Boolean(currentContract)} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14} /> Reset</button></div>
       <div className="bg-black rounded-lg border border-gray-800 overflow-hidden flex-1 min-h-0 flex flex-col"><div className="bg-gray-900 px-2 py-1 flex items-center justify-between gap-2 border-b border-gray-800 flex-shrink-0"><div className="flex items-center gap-1"><Terminal size={10} className="text-green-500" /><span className="text-[10px] text-gray-400 font-bold">AI LOG</span></div><button type="button" onClick={async()=>{const copied=await copyLogFeed(logs);addLog(copied?"📋 Complete log feed copied to clipboard.":"⚠️ Clipboard unavailable; try long-pressing a log entry.")}} className="text-[10px] font-semibold text-sky-300 px-2 py-1 rounded border border-gray-700 active:bg-gray-700">Copy all</button></div><div ref={logRef} onScroll={() => { const el=logRef.current; if(el) shouldAutoScrollRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<60 }} className="log-selectable flex-1 p-2 overflow-y-auto font-mono text-[10px] space-y-0.5">{logs.map((log, i) => <p key={i} className={log.includes('✅') || log.includes('WON') ? 'text-green-400' : log.includes('❌') || log.includes('LOST') ? 'text-red-500' : log.includes('🤖') || log.includes('🚀') ? 'text-sky-400' : 'text-gray-400'}>{log}</p>)}</div></div>
     </div>
   )
