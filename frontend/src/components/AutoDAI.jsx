@@ -69,6 +69,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const wsRef = useRef(null)
   const tickHistoryRef = useRef({})
   const lastLiveTickAtRef = useRef({})
+  const pipSizeBySymbolRef = useRef({})
   const pendingProposalRef = useRef(null)
   const pendingEntryRef = useRef(null)
   const autoExitRequestedRef = useRef(new Set())
@@ -107,11 +108,12 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
             if (msg.msg_type === 'balance' && msg.balance?.currency) accountCurrencyRef.current = msg.balance.currency
             if (msg.msg_type === 'balance' && msg.balance?.balance !== undefined) { accountBalanceRef.current = Number(msg.balance.balance); setAccountBalance(accountBalanceRef.current) }
             if (msg.msg_type === 'balance' && onBalanceUpdate) onBalanceUpdate(parseFloat(msg.balance.balance))
-            if (msg.msg_type === 'history' && msg.history?.prices) { const symbol = msg.echo_req?.ticks_history || msg.history.symbol; if (symbol) { tickHistoryRef.current[symbol] = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500); seedMarketHistory(symbol, tickHistoryRef.current[symbol], msg.history.pip_size) } }
+            if (msg.msg_type === 'history' && msg.history?.prices) { const symbol = msg.echo_req?.ticks_history || msg.history.symbol; if (symbol) { tickHistoryRef.current[symbol] = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500); if (Number.isInteger(Number(msg.history.pip_size))) pipSizeBySymbolRef.current[symbol] = Number(msg.history.pip_size); seedMarketHistory(symbol, tickHistoryRef.current[symbol], msg.history.pip_size) } }
             if (msg.msg_type === 'tick' && msg.tick?.quote !== undefined) {
               const symbol = msg.tick.symbol
               const current = tickHistoryRef.current[symbol] || []
               tickHistoryRef.current[symbol] = [...current, Number(msg.tick.quote)].slice(-500)
+              if (Number.isInteger(Number(msg.tick.pip_size))) pipSizeBySymbolRef.current[symbol] = Number(msg.tick.pip_size)
               lastLiveTickAtRef.current[symbol] = Date.now()
               recordMarketTick(symbol, msg.tick.quote, lastLiveTickAtRef.current[symbol], msg.tick.pip_size)
               const paperSettled = advancePaperTrials(symbol, { quote: msg.tick.quote, pipSize: msg.tick.pip_size })
@@ -281,7 +283,8 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
         const report = await evaluateStrategyEnsemble(ticks, {
           tradeType: config.tradeType, subTradeType: config.subTradeType,
           option: config.option, predictedDigit: Number(config.predictedDigit),
-          duration: config.durationValue, timeframeUnit: config.timeframeUnit, symbol
+          duration: config.durationValue, timeframeUnit: config.timeframeUnit, symbol,
+          pipSize: pipSizeBySymbolRef.current[symbol]
         })
         const candidate = report.candidate || report.watchCandidate
         if (!candidate) return null
