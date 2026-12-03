@@ -15,7 +15,7 @@ test('strategy universe covers all supported families and a duration ladder', ()
   assert.equal(selected.duration, 4);
   assert.equal(selected.timeframeUnit, 'Ticks');
   assert.ok(profiles.some(item => item.profileId === 'Vanillas|Call/Put|Minutes|1'));
-  assert.equal(getStrategyUniverseDefinitions().length, 93);
+  assert.equal(getStrategyUniverseDefinitions().length, 109);
 });
 
 test('strategy universe ranks market and subtype candidates together while preserving research-only status', async () => {
@@ -34,4 +34,13 @@ test('strategy universe ranks market and subtype candidates together while prese
 test('selected strategy lookup never substitutes a different subtype', () => {
   const rows = [{ profile: { tradeType: 'Digits', subTradeType: 'Over/Under' } }];
   assert.equal(findSelectedStrategyOpportunity(rows, { tradeType: 'Digits', subTradeType: 'Even/Odd' }), null);
+});
+
+test('AUTO timeframe does not append a synthetic fixed-duration profile', () => {
+  const profiles = buildStrategyProfiles({ tradeType: 'Ups & Downs', subTradeType: 'Higher/Lower', option: 'Higher', duration: 1, timeframeUnit: 'Auto' });
+  assert.ok(profiles.every(item => item.timeframeUnit !== 'Auto'));
+  assert.ok(profiles.some(item => item.timeframeUnit === 'Ticks' && item.duration >= 5 && item.duration <= 10));
+  assert.ok(profiles.some(item => item.timeframeUnit === 'Seconds' && item.duration >= 15 && item.duration <= 59));
+  assert.ok(profiles.some(item => item.timeframeUnit === 'Minutes' && item.duration >= 1 && item.duration <= 59));
+  assert.ok(profiles.some(item => item.timeframeUnit === 'Hours' && item.duration >= 1 && item.duration <= 23));
 });
