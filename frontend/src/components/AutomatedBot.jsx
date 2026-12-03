@@ -9,6 +9,7 @@ import { getForwardContractCalibration, recordContractOutcome } from '../service
 import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
+import { evaluateAutoExit } from '../services/autoExitManager'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -300,7 +301,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const monitorContract = (contract_id) => {
     return new Promise((resolve) => {
       const monitor = {
-        contractId: contract_id, socket: null, handler: null, subscriptionId: null, settled: false,
+        contractId: contract_id, socket: null, handler: null, subscriptionId: null, settled: false, sellRequested: false, exitNotice: '',
         attach: (socket) => {
           if (monitor.settled || !socket || socket.readyState !== WebSocket.OPEN) return
           if (monitor.socket && monitor.handler) monitor.socket.removeEventListener('message', monitor.handler)
@@ -324,7 +325,25 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
                 }
                 resolve(contract)
               } else {
-                setCurrentPL(sessionPLRef.current + parseFloat(contract.profit || 0))
+                const exit = evaluateAutoExit({
+                  contract,
+                  sessionPL: sessionPLRef.current,
+                  targetProfit: targetProfit,
+                  stopLoss: stopLoss
+                })
+                setCurrentPL(exit.projectedPL ?? sessionPLRef.current + parseFloat(contract.profit || 0))
+                if ((exit.action === 'sell' || exit.action === 'settle') && !monitor.exitNotice) {
+                  monitor.exitNotice = exit.reason
+                  isRunningRef.current = false
+                  setIsRunning(false)
+                  addLog(exit.action === 'sell'
+                    ? `AUTO exit: configured ${exit.reason} reached; closing contract ${contract_id}.`
+                    : `AUTO exit: configured ${exit.reason} reached; this contract cannot be sold early, so it will settle under Deriv rules.`)
+                }
+                if (exit.action === 'sell' && !monitor.sellRequested) {
+                  monitor.sellRequested = true
+                  socket.send(JSON.stringify({ ...exit.request, req_id: reqIdRef.current++ }))
+                }
               }
             } catch (e) {}
           }
@@ -591,7 +610,22 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   }
 
   const stopBot = () => { isRunningRef.current = false; setIsRunning(false); addLog('New entries stopped; live research continues.') }
-  const resetBot = () => { if (isRunningRef.current) return; setLogs([]); try { localStorage.removeItem('mwathe:automated-bot-logs:v1') } catch {}; shouldAutoScrollRef.current = true; setValidationError('') }
+  const resetBot = () => {
+    if (isRunningRef.current || activeContractMonitorRef.current) return
+    sessionPLRef.current = 0
+    totalTradesRef.current = 0
+    winsRef.current = 0
+    lossesRef.current = 0
+    consecutiveLossesRef.current = 0
+    const base = parseFloat(stake) || 1
+    currentStakeRef.current = base
+    recoveryLedgerRef.current = createRecoveryLedger(base)
+    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(base)
+    setLogs([])
+    try { localStorage.removeItem('mwathe:automated-bot-logs:v1') } catch {}
+    shouldAutoScrollRef.current = true
+    setValidationError('')
+  }
   const rules = TIMEFRAME_RULES[tradeType]; const winRate = totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : '0.0'
 
   return (
@@ -656,7 +690,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
       <div className="grid grid-cols-3 gap-2 flex-shrink-0 mb-2">
         <button onClick={startBot} disabled={isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning ? 'bg-gray-800 text-gray-500' : 'bg-green-500 text-black'}`}><Play size={14} /> Run</button>
         <button onClick={stopBot} disabled={!isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${!isRunning ? 'bg-gray-800 text-gray-500' : 'bg-red-500 text-white'}`}><Square size={14} /> Stop</button>
-        <button onClick={resetBot} disabled={isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14} /> Reset</button>
+        <button onClick={resetBot} disabled={isRunning || Boolean(activeContractMonitorRef.current)} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14} /> Reset</button>
       </div>
       <div className="bg-black rounded-lg border border-gray-800 overflow-hidden flex-1 min-h-0 flex flex-col">
         <div className="bg-gray-900 px-2 py-1 flex items-center justify-between gap-2 border-b border-gray-800 flex-shrink-0"><div className="flex items-center gap-1"><Terminal size={10} className="text-green-500" /><span className="text-[10px] text-gray-400 font-bold">EXECUTION LOG</span></div><button type="button" onClick={async()=>{const copied=await copyLogFeed(logs);addLog(copied?"📋 Complete log feed copied to clipboard.":"⚠️ Clipboard unavailable; try long-pressing a log entry.")}} className="text-[10px] font-semibold text-sky-300 px-2 py-1 rounded border border-gray-700 active:bg-gray-700">Copy all</button></div>
