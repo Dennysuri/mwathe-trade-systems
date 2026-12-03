@@ -37,7 +37,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const [subTradeType, setSubTradeType] = useState('Over/Under')
   const [option, setOption] = useState('Over')
   const [predictedDigit, setPredictedDigit] = useState('3')
-  const [timeframeUnit, setTimeframeUnit] = useState('Ticks')
+  const [timeframeUnit, setTimeframeUnit] = useState('Auto')
   const [durationValue, setDurationValue] = useState(1)
   const [stake, setStake] = useState('1.00')
   const [targetProfit, setTargetProfit] = useState('50.00')
@@ -81,14 +81,14 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const historyLoadInFlightRef = useRef(false)
   const activeContractMonitorRef = useRef(null)
   const researchConfigRef = useRef({})
-  researchConfigRef.current = { tradeType, subTradeType, option, predictedDigit: Number(predictedDigit), duration: durationValue, timeframeUnit }
+  researchConfigRef.current = { tradeType, subTradeType, option, predictedDigit: Number(predictedDigit), duration: durationValue, timeframeUnit: 'Auto', timeframeMode: 'Auto' }
 
   const addLog = (msg) => setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-250))
   useEffect(() => { try { localStorage.setItem('mwathe:automated-bot-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
-  useEffect(() => { const rules = TIMEFRAME_RULES[tradeType]; setTimeframeUnit(rules.defaultUnit); setDurationValue(rules.min) }, [tradeType])
+  useEffect(() => { setTimeframeUnit('Auto'); setDurationValue(1) }, [tradeType])
   useEffect(() => { if (!isRunning) { const s = parseFloat(stake) || 1.00; setCurrentStake(s); currentStakeRef.current = s } }, [stake, isRunning])
 
   useEffect(() => {
@@ -369,8 +369,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
       onMarketDiagnostics: setResearchDiagnostics,
       onResearchCycle: setResearchCycle
     })
-    // Research all supported profiles, but only the exact user-selected profile
-    // is eligible to enter the bot's existing validation/execution path.
+    // AUTO compares every available duration profile for the selected contract family.
+    // The best qualified timeframe is chosen internally; no duration is user-selected.
     const now = Date.now()
     const freshMarketCount = markets.filter(m => m.lastLiveAt && now - m.lastLiveAt >= 0 && now - m.lastLiveAt <= 5000 && Number(m.liveTicks) >= 1 && (m.livePrices || []).length >= 1).length
     setResearchMarketCount(freshMarketCount)
@@ -378,8 +378,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     const eligible = universe.filter(item => {
       return item.profile.tradeType === selectedConfig.tradeType
       && item.profile.subTradeType === (selectedConfig.subTradeType || '')
-      && item.profile.timeframeUnit === selectedConfig.timeframeUnit
-      && Number(item.profile.duration) === Number(selectedConfig.duration)
       && item.qualified === true
 
     })
@@ -644,10 +642,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         {subTradeType && OPTIONS[subTradeType] && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold mb-1 block">Option</label><div className="grid grid-cols-3 gap-1">{OPTIONS[subTradeType].map(opt => <button key={opt} onClick={() => setOption(opt)} disabled={isRunning} className={`py-1.5 rounded text-xs font-bold border ${option === opt ? 'bg-green-500/20 border-green-500 text-green-400' : 'bg-black border-gray-700 text-gray-400'}`}>{opt}</button>)}</div></div>}
         {(tradeType === 'Digits' && subTradeType === 'Over/Under') && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold">Barrier/Digit</label><input type="number" min="0" max="9" value={predictedDigit} onChange={e => setPredictedDigit(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>}
         {tradeType === 'Touch & No Touch' && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold">Barrier</label><input type="number" value={predictedDigit} onChange={e => setPredictedDigit(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>}
-        <div className="grid grid-cols-2 gap-2 mb-2">
-          <div><label className="text-[10px] text-gray-400 uppercase font-bold">Time</label>{rules.fixed ? <input type="text" value={rules.defaultUnit} disabled className="w-full bg-black/50 border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-gray-500" /> : <select value={timeframeUnit} onChange={e => { setTimeframeUnit(e.target.value); setDurationValue(rules.minMap?.[e.target.value] ?? rules.min) }} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white">{rules.units.map(u => <option key={u} className="text-white">{u}</option>)}</select>}</div>
-          <div><label className="text-[10px] text-gray-400 uppercase font-bold">Duration</label><input type="number" min={rules.minMap?.[timeframeUnit] ?? rules.min ?? 1} max={rules.maxMap?.[timeframeUnit] ?? rules.max} value={durationValue} onChange={e => setDurationValue(parseInt(e.target.value) || 0)} onBlur={() => setDurationValue(Math.max(rules.minMap?.[timeframeUnit] ?? rules.min ?? 1, Math.min(rules.maxMap?.[timeframeUnit] ?? Infinity, Number(durationValue) || 0)))} disabled={isRunning || rules.fixed} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>
-        </div>
         <div className="grid grid-cols-2 gap-2 mb-2">
           <div><label className="text-[10px] text-gray-400 uppercase font-bold">Stake</label><input type="number" step="0.01" value={stake} onChange={e => setStake(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>
           <div><label className="text-[10px] text-gray-400 uppercase font-bold">Martingale</label><input type="number" min="1" max="3" step="0.1" value={martingaleFactor} onChange={e => setMartingaleFactor(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>
