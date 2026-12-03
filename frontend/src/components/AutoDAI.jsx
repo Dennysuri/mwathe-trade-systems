@@ -169,7 +169,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
                 const priorStake = Number(recoverySignal?.recoveryPreviousStake ?? recoverySignal?.stake ?? sessionRef.current.stake) || baseStake
                 const recoveryPlan = netProfitPerUnit > 0
                   ? nextRecoveryStake(recoveryLedgerRef.current, { baseStake, currentStake: priorStake, martingaleFactor: MARTINGALE_FACTOR, netProfitPerUnit })
-                  : { allowed: true, recovered: recoveryLedgerRef.current.deficit <= 0.005, stake: recoveryLedgerRef.current.deficit > 0.005 ? boundedNextStake(baseStake, priorStake, MARTINGALE_FACTOR, sessionRef.current.lossStreak) : baseStake, requiredStake: null, deficit: recoveryLedgerRef.current.deficit }
+                  : { allowed: true, recovered: recoveryLedgerRef.current.deficit <= 0.005, stake: recoveryLedgerRef.current.deficit > 0.005 ? boundedNextStake(baseStake, priorStake, MARTINGALE_FACTOR, 1) : baseStake, requiredStake: null, deficit: recoveryLedgerRef.current.deficit }
                 if (!recoveryPlan.allowed) {
                   pendingEntryRef.current = null
                   addLog(`🛡️ Recovery entry withheld: ${recoveryPlan.reason}`)
@@ -201,19 +201,28 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
                 sessionRef.current.stake = recoveryPlan.stake
                 setCurrentStake(recoveryPlan.stake)
                 setTimeout(() => {
-                  if (!isRunningRef.current) { pendingEntryRef.current = null; return }
+                  if (!isRunningRef.current) {
+                    const prior = Number(pendingEntryRef.current?.recoveryPreviousStake ?? pendingEntryRef.current?.stake ?? sessionRef.current.stake)
+                    sessionRef.current.stake = prior
+                    setCurrentStake(prior)
+                    pendingEntryRef.current = null
+                    return
+                  }
                   const gate = validateEntryWindow(pendingEntryRef.current, { maxSignalAgeMs: 15000, proposalBudgetMs: 300, minimumRemainingMs: 250 })
                   if (!gate.valid) {
                     addLog(`⛔ Entry expired before purchase: ${gate.reason}`)
+                    const prior = Number(pendingEntryRef.current?.recoveryPreviousStake ?? pendingEntryRef.current?.stake ?? sessionRef.current.stake)
+                    sessionRef.current.stake = prior
+                    setCurrentStake(prior)
                     pendingEntryRef.current = null
-                    if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1500)
+                    if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1000)
                     return
                   }
                   websocket.send(JSON.stringify({ buy: msg.proposal.id, price: msg.proposal.ask_price, req_id: Date.now() }))
                 }, 200)
               }
             }
-            if (msg.msg_type === 'buy') { if (msg.error) { addLog(`❌ Buy failed: ${msg.error.message || 'Deriv rejected the purchase'}`); setCurrentContract(null); if (isRunningRef.current) nextTradeTimer.current=setTimeout(()=>executeTrade(),3000) } else { setCurrentContract({ id: msg.buy.contract_id }); addLog(`✅ Contract: ${msg.buy.contract_id}`); websocket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: msg.buy.contract_id, subscribe: 1, req_id: Date.now() })) } }
+            if (msg.msg_type === 'buy') { if (msg.error) { const prior = Number(pendingEntryRef.current?.recoveryPreviousStake ?? pendingEntryRef.current?.stake ?? sessionRef.current.stake); sessionRef.current.stake = prior; setCurrentStake(prior); pendingEntryRef.current = null; addLog(`❌ Buy failed: ${msg.error.message || 'Deriv rejected the purchase'}`); setCurrentContract(null); if (isRunningRef.current) nextTradeTimer.current=setTimeout(()=>executeTrade(),1000) } else { setCurrentContract({ id: msg.buy.contract_id }); addLog(`✅ Contract: ${msg.buy.contract_id}`); websocket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: msg.buy.contract_id, subscribe: 1, req_id: Date.now() })) } }
             if (msg.msg_type === 'proposal_open_contract') {
               if (!msg.error && msg.proposal_open_contract) {
                 const contract = msg.proposal_open_contract
