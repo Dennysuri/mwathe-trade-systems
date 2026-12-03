@@ -107,7 +107,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
       const signal={...best.signal,id:`analysis-${best.symbol}-${nowSignal}`,source:'analysis-tool-live',market:label,entryPoint,entry:entryPoint,marketCondition,createdAt:nowSignal,setupScore:candidate.score,confidence:candidate.score,predictedDigit:config.tradeType==='Digits'?Number(config.predictedDigit):best.signal.predictedDigit,barrier:best.signal.barrier||(config.tradeType==='Digits'?String(config.predictedDigit):''),duration:best.signal.duration,timeframeUnit:best.signal.timeframeUnit,timeframeMode:'Auto',contractDuration:best.signal.contractTimeframe,expiryEpoch:best.signal.expiryEpoch,researchOnly:true}
       if(onSignalGenerated)onSignalGenerated(signal)
       lastEmittedSignalRef.current[signalKey]=nowSignal
-      if(config.tradeType==='Digits'&&config.timeframeUnit==='Ticks'&&!paperQuoteInFlightRef.current.has(signalKey)&&getPaperForwardSummary({...signal,currency:config.currency}).pending===0){
+      if(config.tradeType==='Digits'&&signal.timeframeUnit==='Ticks'&&!paperQuoteInFlightRef.current.has(signalKey)&&getPaperForwardSummary({...signal,currency:config.currency}).pending===0){
         try{
           const proposal=buildProposal({...signal,currency:config.currency},1,config.currency),req_id=++proposalReqIdRef.current
           paperQuoteRequestsRef.current.set(req_id,{signal:{...signal,currency:config.currency},signalKey,label})
