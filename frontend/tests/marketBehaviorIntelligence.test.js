@@ -38,4 +38,6 @@ test('historical seeding supplies distribution observations without inventing li
   assert.equal(profile.liveTicks, 0);
   assert.equal(profile.fresh, false);
   assert.equal(profile.digitDistribution.reduce((sum, value) => sum + value, 0), 1);
+  assert.equal(profile.digitDistribution[1], 0.25);
+  assert.equal(profile.digitDistribution[4], 0.25);
 });
