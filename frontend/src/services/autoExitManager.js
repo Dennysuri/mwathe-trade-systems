@@ -3,7 +3,7 @@
  * Early sells are sent only when Deriv explicitly marks the contract sellable.
  */
 export function evaluateAutoExit({ contract, sessionPL = 0, targetProfit = 0, stopLoss = 0 } = {}) {
-  if (!contract || contract.is_sold || contract.is_expired || contract.is_open === 0) {
+  if (!contract || contract.is_sold || contract.is_expired || contract.is_open === 0 || contract.is_open === false) {
     return { action: 'settled', reason: 'contract-not-open', projectedPL: Number(sessionPL) || 0 };
   }
 
