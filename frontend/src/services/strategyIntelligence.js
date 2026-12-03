@@ -224,7 +224,7 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
     ? getContractPerformance(historyConfig)
     : { trades: 0, wins: 0, losses: 0, winRate: null, netProfit: 0, sampleSufficient: false };
   const historicallyWeak = historicalPerformance.trades >= 30 && historicalPerformance.netProfit <= 0;
-  const promising = Boolean(candidate && candidate.score >= 50 && !historicallyWeak);
+  const promising = Boolean(candidate && candidate.option !== 'Both' && candidate.score >= 50 && !historicallyWeak);
   return {
     ready: true, tradable: false, sampleSize: clean.length, strategies, historicalPerformance,
     candidate: promising ? candidate : null,
