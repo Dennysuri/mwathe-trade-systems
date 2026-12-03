@@ -71,7 +71,8 @@ export function getAdaptiveStrategyStatus(signal = {}, now = Date.now(), candida
     : consecutiveLosses === 2 ? 5 * 60_000
     : consecutiveLosses === 1 ? 45_000 : 0;
   const blockedUntil = last && cooldownMs ? last.settledAt + cooldownMs : 0;
-  const scoreAfterLossRequired = consecutiveLosses > 0 && Number.isFinite(Number(last?.score))
+  const scoreAfterLossRequired = consecutiveLosses > 0 && last?.score !== null
+    && last?.score !== undefined && Number.isFinite(Number(last.score))
     ? Number(last.score) : null;
   const scoreAfterLossBlocked = scoreAfterLossRequired !== null
     && (!Number.isFinite(Number(candidateScore)) || Number(candidateScore) <= scoreAfterLossRequired);
