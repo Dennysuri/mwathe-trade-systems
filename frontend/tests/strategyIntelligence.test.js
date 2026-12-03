@@ -38,10 +38,20 @@ test('Thamira ranks a candidate without presenting its score as probability or a
   assert.equal(result.tradable,false);
   assert.ok(['CANDIDATE','MONITOR'].includes(result.decision));
   if (result.candidate) {
-    assert.ok(result.candidate.score >= 62);
+    assert.ok(result.candidate.score >= 50);
     assert.ok(result.candidate.score <= 94);
     assert.match(result.candidate.note,/not a calibrated probability/i);
   }
+});
+
+test('moderate live-ranked setups reach execution qualification without treating score as probability', async () => {
+  const prices = Array.from({length:300},(_,i)=>100+(i%10)/100);
+  const result = await evaluateStrategyEnsemble(prices,{tradeType:'Digits',subTradeType:'Even/Odd',option:'Both',predictedDigit:5});
+  assert.equal(result.ready,true);
+  assert.ok(result.watchCandidate);
+  assert.ok(result.candidate, 'relative ranking baseline should not be a hard execution blocker');
+  assert.ok(result.candidate.score >= 50);
+  assert.equal(result.tradable,false, 'Deriv quote, calibration and account checks remain downstream');
 });
 
 test('bounded recovery permits a third attempt while enforcing the 3x cap and a five-loss ceiling', () => {
