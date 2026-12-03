@@ -459,7 +459,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         const signal = {
           ...currentTarget.signal,
           setupScore: currentTarget.score,
-          growthRate: 0.01, multiplier: 100, takeProfit: 1, contractStopLoss: 1
+          growthRate: 0.01, multiplier: 100, takeProfit: Math.max(0.01, (parseFloat(targetProfit) || 0) - sessionPLRef.current), contractStopLoss: Math.max(0.01, (parseFloat(stopLoss) || 0) + sessionPLRef.current)
         }
         // Loss history is tracked for diagnostics, but setup score is not a
         // calibrated probability and must not impose arbitrary entry delays.
