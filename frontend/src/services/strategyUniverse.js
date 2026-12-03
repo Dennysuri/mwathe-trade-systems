@@ -9,12 +9,10 @@ const STRATEGY_DEFINITIONS = [
       tradeType: 'Digits', subTradeType, timeframeUnit: 'Ticks', duration: i + 1
     }))),
   ...['Rise/Fall', 'Higher/Lower'].flatMap(subTradeType => [
-    ...[1, 2, 3, 4, 5, 6, 8, 10].map(duration => ({
-      tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Ticks', duration
-    })),
-    ...[1, 5, 15, 30, 60].map(duration => ({
-      tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Minutes', duration
-    }))
+    ...[5, 6, 7, 8, 9, 10].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Ticks', duration })),
+    ...[15, 30, 45, 59].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Seconds', duration })),
+    ...[1, 5, 15, 30, 45, 59].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Minutes', duration })),
+    ...[1, 6, 12, 18, 23].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Hours', duration }))
   ]),
   ...[1, 2, 3, 5, 8, 10].map(duration => ({
     tradeType: 'Touch & No Touch', subTradeType: 'Touch/No Touch', timeframeUnit: 'Ticks', duration
