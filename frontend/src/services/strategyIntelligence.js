@@ -249,11 +249,18 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
 /** Fast, synchronous final gate immediately before requesting a proposal/buy. */
 export function validateEntryWindow(signal, {
   now = Date.now(), maxSignalAgeMs = 2500, proposalBudgetMs = 1200,
-  minimumRemainingMs = 500, contractDurationMs = null
+  minimumRemainingMs = 500, contractDurationMs = null, latestTickAt = null
 } = {}) {
   const created = Number(signal?.createdAt || signal?.timestamp || 0);
   const age = now - created;
   if (!created || age < 0 || age > maxSignalAgeMs) return { valid: false, reason: 'Signal is stale or has an invalid timestamp.' };
+  if (signal?.sourceTickAt !== undefined) {
+    const sourceTickAt = Number(signal.sourceTickAt);
+    const latest = Number(latestTickAt);
+    if (!Number.isFinite(sourceTickAt) || !Number.isFinite(latest) || sourceTickAt !== latest) {
+      return { valid: false, reason: 'The market has printed a new tick since this signal; recalculate before entry.' };
+    }
+  }
   if (signal?.option === 'Both') return { valid: false, reason: 'A specific contract option must be selected before entry.' };
   const expiry = Number(signal?.expiryEpoch);
   if (signal?.timeframeUnit !== 'Ticks' && Number.isFinite(expiry) && expiry > 0) {
