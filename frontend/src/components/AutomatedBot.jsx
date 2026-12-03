@@ -366,14 +366,18 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         hasLoggedScanningRef.current = false
         const signal = {
           ...currentTarget.signal,
+          setupScore: currentTarget.score,
           growthRate: 0.01, multiplier: 100, takeProfit: 1, contractStopLoss: 1
         }
-        // Apply the existing cross-market strategy cooldown before asking for a quote.
-        const adaptiveGate = getAdaptiveStrategyStatus(signal)
+        // Apply the cross-market cooldown and require the same setup to improve
+        // its score after a loss before another entry is eligible.
+        const adaptiveGate = getAdaptiveStrategyStatus(signal, Date.now(), currentTarget.score)
         if (adaptiveGate.blocked) {
-          const cooldownKey = `${adaptiveGate.key}:${adaptiveGate.blockedUntil}`
+          const cooldownKey = `${adaptiveGate.key}:${adaptiveGate.qualityBlocked ? `quality:${adaptiveGate.scoreAfterLossRequired}` : adaptiveGate.blockedUntil}`
           if (lastResearchNoticeRef.current !== cooldownKey) {
-            addLog('Risk control active; entries temporarily paused.')
+            addLog(adaptiveGate.qualityBlocked
+              ? 'Waiting for a stronger setup after the previous loss.'
+              : 'Risk control active; entries temporarily paused.')
             lastResearchNoticeRef.current = cooldownKey
           }
           await new Promise(resolve => setTimeout(resolve, Math.min(5000, Math.max(500, adaptiveGate.blockedUntil - Date.now()))))
@@ -402,7 +406,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           const quoteNetRate = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : 0
           quoteRecovery = nextRecoveryStake(recoveryLedgerRef.current, {
             baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
-            netProfitPerUnit: quoteNetRate, maxStakeMultiplier: 3
+            netProfitPerUnit: quoteNetRate
           })
           if (!quoteRecovery.allowed) {
             addLog('Recovery limit reached; no further entry will be placed.')
@@ -460,7 +464,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
         const profit = parseFloat(contractResult.profit || 0); const isWin = profit > 0
         recordContractOutcome(signal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Automated Bot', accountType, quote: proposalRes.proposal })
-        recordAdaptiveOutcome(signal, { profit, stake: currentStakeRef.current, bot: 'Automated Bot' })
+        recordAdaptiveOutcome(signal, { profit, stake: currentStakeRef.current, score: currentTarget.score, bot: 'Automated Bot' })
         
         
         totalTradesRef.current += 1
@@ -487,7 +491,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         })
         const recoveryDecision = nextRecoveryStake(recoveryLedgerRef.current, {
           baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
-          netProfitPerUnit, maxStakeMultiplier: 3
+          netProfitPerUnit
         })
         if (!recoveryDecision.allowed) {
           addLog('Recovery limit reached; new entries stopped.')

@@ -46,17 +46,18 @@ export function getContractDifficulty(signal = {}) {
     note: 'Difficulty must be estimated from the exact contract quote and forward-settled outcomes.' };
 }
 
-export function recordAdaptiveOutcome(signal, { profit, stake, bot = 'unknown', now = Date.now() } = {}) {
+export function recordAdaptiveOutcome(signal, { profit, stake, score = signal?.setupScore, bot = 'unknown', now = Date.now() } = {}) {
   if (!signal || !Number.isFinite(Number(profit))) return null;
   const rows = readRows();
   const key = adaptiveStrategyKey(signal);
   rows.push({ key, profit: Number(profit), stake: Math.max(0, Number(stake) || 0),
-    won: Number(profit) > 0, bot, symbol: signal.symbol || '', settledAt: now });
+    won: Number(profit) > 0, score: Number.isFinite(Number(score)) ? Number(score) : null,
+    bot, symbol: signal.symbol || '', settledAt: now });
   writeRows(rows);
   return getAdaptiveStrategyStatus(signal, now);
 }
 
-export function getAdaptiveStrategyStatus(signal = {}, now = Date.now()) {
+export function getAdaptiveStrategyStatus(signal = {}, now = Date.now(), candidateScore = signal?.setupScore) {
   const key = adaptiveStrategyKey(signal);
   const matching = readRows().filter(row => row.key === key).slice(-100);
   let consecutiveLosses = 0;
@@ -70,9 +71,17 @@ export function getAdaptiveStrategyStatus(signal = {}, now = Date.now()) {
     : consecutiveLosses === 2 ? 5 * 60_000
     : consecutiveLosses === 1 ? 45_000 : 0;
   const blockedUntil = last && cooldownMs ? last.settledAt + cooldownMs : 0;
+  const scoreAfterLossRequired = consecutiveLosses > 0 && last?.score !== null
+    && last?.score !== undefined && Number.isFinite(Number(last.score))
+    ? Number(last.score) : null;
+  const scoreAfterLossBlocked = scoreAfterLossRequired !== null
+    && (!Number.isFinite(Number(candidateScore)) || Number(candidateScore) <= scoreAfterLossRequired);
+  const qualityBlockedUntil = scoreAfterLossBlocked ? now + 500 : 0;
   const difficulty = getContractDifficulty(signal);
   return { key, trades, wins, losses: trades - wins, winRate, netProfit,
-    consecutiveLosses, blocked: blockedUntil > now, blockedUntil, difficulty,
+    consecutiveLosses, blocked: blockedUntil > now || scoreAfterLossBlocked,
+    blockedUntil: blockedUntil > now ? blockedUntil : qualityBlockedUntil,
+    qualityBlocked: scoreAfterLossBlocked, scoreAfterLossRequired, difficulty,
     targetWinRate: 0.9,
     winRateTargetMet: trades >= 100 && winRate >= 0.9,
     status: trades < 100 ? 'building-evidence' : winRate >= 0.9 ? 'target-met' : 'below-target' };

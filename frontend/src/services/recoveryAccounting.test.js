@@ -30,11 +30,12 @@ test('base stake is restored only when cumulative ideal profit is recovered', ()
   assert.equal(next.stake, 1);
 });
 
-test('recovery refuses a stake above the configured hard ceiling', () => {
+test('recovery sizes beyond the former 3x ceiling and leaves affordability to account risk controls', () => {
   const ledger = { ...createRecoveryLedger(1), deficit: 5 };
-  const next = nextRecoveryStake(ledger, { baseStake: 1, martingaleFactor: 2, netProfitPerUnit: 0.5, maxStakeMultiplier: 3 });
-  assert.equal(next.allowed, false);
+  const next = nextRecoveryStake(ledger, { baseStake: 1, martingaleFactor: 2, netProfitPerUnit: 0.5 });
+  assert.equal(next.allowed, true);
   assert.equal(next.requiredStake, 10);
+  assert.equal(next.stake, 10);
 });
 
 test('recovery refuses non-positive quoted returns', () => {
