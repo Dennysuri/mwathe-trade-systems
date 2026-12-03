@@ -15,33 +15,26 @@ function installStorage() {
   };
 }
 
-test('a loss keeps its existing 45-second cooldown and then requires a strictly stronger setup', () => {
+test('loss history is diagnostic and does not impose fixed cooldowns or score gates', () => {
   installStorage();
   const signal = { tradeType: 'Digits', subTradeType: 'Over/Under', option: 'Over',
     predictedDigit: 3, timeframeUnit: 'Ticks', duration: 1, setupScore: 72 };
-  const settledAt = 1_000_000;
-  recordAdaptiveOutcome(signal, { profit: -1, stake: 1, score: 72, now: settledAt });
-  const duringCooldown = getAdaptiveStrategyStatus(signal, settledAt + 44_000, 90);
-  assert.equal(duringCooldown.blocked, true);
-  assert.equal(duringCooldown.blockedUntil, settledAt + 45_000);
-  const unchangedScore = getAdaptiveStrategyStatus(signal, settledAt + 46_000, 72);
-  assert.equal(unchangedScore.blocked, true);
-  assert.equal(unchangedScore.qualityBlocked, true);
-  const strongerScore = getAdaptiveStrategyStatus(signal, settledAt + 46_000, 73);
-  assert.equal(strongerScore.blocked, false);
+  recordAdaptiveOutcome(signal, { profit: -1, stake: 1, score: 72, now: 1_000_000 });
+  const sameScore = getAdaptiveStrategyStatus(signal, 1_001_000, 72);
+  assert.equal(sameScore.consecutiveLosses, 1);
+  assert.equal(sameScore.blocked, false);
+  assert.equal(sameScore.qualityBlocked, false);
 });
 
-test('two consecutive losses retain the existing five-minute cooldown', () => {
+test('multiple consecutive losses remain visible but do not create a hard-coded entry pause', () => {
   installStorage();
-  const signal = { tradeType: 'Digits', subTradeType: 'Over/Under', option: 'Over',
-    predictedDigit: 5, timeframeUnit: 'Ticks', duration: 1, setupScore: 80 };
-  const first = 2_000_000;
-  recordAdaptiveOutcome(signal, { profit: -1, stake: 1, score: 80, now: first });
-  recordAdaptiveOutcome(signal, { profit: -1, stake: 1, score: 81, now: first + 60_000 });
-  const status = getAdaptiveStrategyStatus(signal, first + 61_000, 90);
+  const signal = { tradeType: 'Digits', subTradeType: 'Even/Odd', option: 'Odd',
+    timeframeUnit: 'Ticks', duration: 1, setupScore: 80 };
+  recordAdaptiveOutcome(signal, { profit: -1, stake: 1, score: 80, now: 2_000_000 });
+  recordAdaptiveOutcome(signal, { profit: -1, stake: 2, score: 81, now: 2_001_000 });
+  const status = getAdaptiveStrategyStatus(signal, 2_002_000, 90);
   assert.equal(status.consecutiveLosses, 2);
-  assert.equal(status.blocked, true);
-  assert.equal(status.blockedUntil, first + 60_000 + 5 * 60_000);
+  assert.equal(status.blocked, false);
 });
 
 test('Over/Under barriers remain isolated in adaptive strategy history', () => {
