@@ -51,6 +51,7 @@ test('calibration is isolated by exact contract profile and currency', () => {
     });
   }
   assert.equal(getForwardContractCalibration({ ...signal, option: 'Fall' }, 'USD').trades, 0);
+  assert.equal(getForwardContractCalibration({ ...signal, symbol: 'R_10' }, 'USD').trades, 200, 'same contract profile pools demo evidence across monitored markets');
   assert.equal(getForwardContractCalibration(signal, 'EUR').trades, 0);
 });
 
