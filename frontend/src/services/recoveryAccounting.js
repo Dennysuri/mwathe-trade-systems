@@ -45,6 +45,7 @@ export function recordRecoveryOutcome(ledger, {
  */
 export function nextRecoveryStake(ledger, {
   baseStake = ledger?.baseStake || 1,
+  currentStake = baseStake,
   martingaleFactor = 2,
   netProfitPerUnit
 } = {}) {
@@ -60,7 +61,7 @@ export function nextRecoveryStake(ledger, {
       reason: 'The quoted contract has no positive net winning return.' };
   }
   const requiredStake = deficit / rate;
-  const configuredProgression = base * factor;
+  const configuredProgression = Math.max(base, Number(currentStake) || base) * factor;
   const stake = Math.max(configuredProgression, requiredStake);
   if (!Number.isFinite(stake) || stake <= 0) {
     return { allowed: false, recovered: false, stake: null, requiredStake: roundMoney(requiredStake), deficit,
