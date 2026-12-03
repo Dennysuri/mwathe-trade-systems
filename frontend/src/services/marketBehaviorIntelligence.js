@@ -31,7 +31,7 @@ export function seedMarketHistory(symbol, prices, pipSize = null) {
   if (!symbol || !Array.isArray(prices)) return null;
   const state = stateFor(symbol);
   state.prices = prices.map(Number).filter(Number.isFinite).slice(-MAX_TICKS);
-  if (Number.isInteger(Number(pipSize))) state.pipSize = Number(pipSize);
+  if (pipSize !== null && pipSize !== undefined && Number.isInteger(Number(pipSize))) state.pipSize = Number(pipSize);
   return getMarketBehaviorProfile(symbol);
 }
 
