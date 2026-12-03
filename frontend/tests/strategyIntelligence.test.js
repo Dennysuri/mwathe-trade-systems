@@ -63,6 +63,13 @@ test('a strong exact-profile digit distribution can rank above its theoretical b
   assert.equal(result.tradable,false, 'A market-data edge is not broker quote or account authorization');
 });
 
+test('digit extraction respects Deriv pip precision including trailing zeroes', async () => {
+  const prices=Array.from({length:300},()=>100.1);
+  const result=await evaluateStrategyEnsemble(prices,{tradeType:'Digits',subTradeType:'Over/Under',option:'Under',predictedDigit:1,symbol:'R_10',pipSize:2});
+  assert.equal(result.candidate?.option,'Under');
+  assert.equal(result.candidate?.evidence.observedRate,1);
+});
+
 test('digit contract difficulty follows the exact barrier baseline', () => {
   const over0=getContractDifficulty({tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:0});
   const over8=getContractDifficulty({tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:8});
