@@ -3,9 +3,8 @@ import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, Shi
 import { boundedNextStake, buildProposal, MARKET_SYMBOLS, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateStrategyEnsemble, validateEntryWindow } from '../services/strategyIntelligence'
-import { recordContractOutcome } from '../services/contractOutcomeIntelligence'
+import { recordContractOutcome, getForwardContractCalibration } from '../services/contractOutcomeIntelligence'
 import { evaluateAccountRisk, getAdaptiveStrategyStatus, getContractDifficulty, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
-import { advancePaperTrials, beginPaperTrial, getPaperForwardSummary, recordSettledContractOutcome } from '../services/paperForwardCalibration'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { seedMarketHistory, recordMarketTick, getMarketBehaviorProfile, isMarketFresh } from '../services/marketBehaviorIntelligence'
@@ -75,6 +74,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const autoExitRequestedRef = useRef(new Set())
   const contractUnavailableUntilRef = useRef({})
   const lastScanStatusRef = useRef('')
+  const lastCalibrationBlockRef = useRef({})
   const sessionRef = useRef({totalTrades:0,wins:0,losses:0,lossStreak:0,stake:0.35,pl:0})
   const recoveryLedgerRef = useRef(createRecoveryLedger(0.35))
   const configRef = useRef({stake,targetProfit,stopLoss})
@@ -116,9 +116,6 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
               if (msg.tick.pip_size !== null && msg.tick.pip_size !== undefined && Number.isInteger(Number(msg.tick.pip_size))) pipSizeBySymbolRef.current[symbol] = Number(msg.tick.pip_size)
               lastLiveTickAtRef.current[symbol] = Date.now()
               recordMarketTick(symbol, msg.tick.quote, lastLiveTickAtRef.current[symbol], msg.tick.pip_size)
-              const paperSettled = advancePaperTrials(symbol, { quote: msg.tick.quote, pipSize: msg.tick.pip_size })
-              paperSettled.forEach(row => addLog(`🧪 Forward sample settled: ${row.won ? 'WIN' : 'LOSS'} on ${symbol}; ${row.option} after ${row.duration} ticks.`))
-              if (paperSettled.length && isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 300)
             }
             if (msg.msg_type === 'contracts_for' && pendingProposalRef.current?.reqId === msg.req_id) {
               const pending = pendingProposalRef.current; pendingProposalRef.current = null
@@ -145,25 +142,19 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
                 if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1000)
               } else {
                 const signal = pendingEntryRef.current
-                if (signal?.tradeType === 'Digits' && signal.timeframeUnit === 'Ticks') {
-                  const calibration = getPaperForwardSummary(signal)
-                  const isDemoAccount = /^VRTC/i.test(String(accountId || ''))
-                  if (!calibration.calibrated && !isDemoAccount) {
-                    const started = beginPaperTrial({ ...signal, id: `paper-${signal.symbol}-${Date.now()}` }, {
-                      quote: { askPrice: msg.proposal.ask_price, payout: msg.proposal.payout,
-                        currency: msg.proposal.currency, quotedAt: Date.now() }
-                    })
-                    pendingEntryRef.current = null
-                    if (started) {
-                      const difficulty = getContractDifficulty(signal)
-                      addLog(`🧪 Calibration-only trial started for ${signal.subTradeType}/${signal.option} on ${signal.symbol}; theoretical baseline ${difficulty.theoreticalWinChance === null ? 'n/a' : (difficulty.theoreticalWinChance * 100).toFixed(1) + '%'}; exact profile barrier ${signal.predictedDigit ?? 'n/a'}, duration ${signal.duration} ${signal.timeframeUnit}; ${calibration.wins}/${calibration.trades} wins, ${calibration.trades}/200 settled samples, 90% full and recent win-rate target plus quote break-even confidence required; real-account purchase withheld.`)
-                    }
-                    else {
-                      addLog('🛡️ No valid quote-matched calibration trial could be started; refusing this digit entry.')
-                      if (calibration.pending === 0 && isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 2000)
-                    }
-                    return
+                const isDemoAccount = /^VRTC/i.test(String(accountId || ''))
+                const calibration = getForwardContractCalibration(
+                  signal, msg.proposal.currency || accountCurrencyRef.current, msg.proposal
+                )
+                if (!calibration.calibrated && !isDemoAccount) {
+                  pendingEntryRef.current = null
+                  const signature = `${calibration.trades}:${Number(calibration.currentBreakEvenRate ?? 0).toFixed(4)}`
+                  if (lastCalibrationBlockRef.current[calibration.key] !== signature) {
+                    addLog(`🛡️ Real-account entry withheld for ${signal.tradeType}/${signal.subTradeType} ${signal.option} on ${signal.symbol}: ${calibration.trades}/200 exact-market demo settlements; accuracy and quote edge not yet validated.`)
+                    lastCalibrationBlockRef.current[calibration.key] = signature
                   }
+                  if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1000)
+                  return
                 }
                 const recoverySignal = pendingEntryRef.current
                 const baseStake = Math.max(0.01, parseFloat(configRef.current.stake) || 0.35)
@@ -355,13 +346,9 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     const config = configRef.current
     session.totalTrades += 1
     const settledSignal = pendingEntryRef.current || {}
-    const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI' })
+    const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI', accountType: /^VRTC/i.test(String(accountId || '')) ? 'demo' : 'real', quote: settledSignal.quote })
     recordAdaptiveOutcome(settledSignal, { profit, stake: session.stake, bot: 'AutoD AI' })
     recoveryLedgerRef.current = recordRecoveryOutcome(recoveryLedgerRef.current, { profit, baseStakeWinProfit: Number(settledSignal.baseStakeWinProfit) || 0 })
-    if (settledSignal.tradeType === 'Digits' && settledSignal.timeframeUnit === 'Ticks' && settledSignal.quote) {
-      const calibration = recordSettledContractOutcome(settledSignal, { quote: settledSignal.quote, profit, contractId: currentContract?.id })
-      if (calibration) addLog(`Forward validation: ${calibration.wins}/${calibration.trades} wins (${calibration.winRate === null ? 'n/a' : (calibration.winRate * 100).toFixed(1) + '%'}); 90% target and quote confidence ${calibration.calibrated ? 'met' : 'not yet met'}.`)
-    }
     if (outcomeStats) addLog(`Settled ${outcomeStats.trades} exact-profile contracts; ${outcomeStats.wins} wins, ${outcomeStats.losses} losses.`)
     pendingEntryRef.current = null
     if (profit > 0) {
