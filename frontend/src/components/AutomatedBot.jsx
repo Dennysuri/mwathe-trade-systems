@@ -444,9 +444,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           setupScore: currentTarget.score,
           growthRate: 0.01, multiplier: 100, takeProfit: 1, contractStopLoss: 1
         }
-        // Apply the cross-market cooldown and require the same setup to improve
-        // its score after a loss before another entry is eligible.
-        const adaptiveGate = getAdaptiveStrategyStatus(signal, Date.now(), currentTarget.score)
+        // Loss history is tracked for diagnostics, but setup score is not a
+        // calibrated probability and must not impose arbitrary entry delays.
+        const adaptiveGate = getAdaptiveStrategyStatus(signal, Date.now())
         if (adaptiveGate.blocked) {
           const stateKey = `post-loss:${adaptiveGate.key}:${adaptiveGate.consecutiveLosses}`
           if (lastResearchNoticeRef.current !== stateKey) {
