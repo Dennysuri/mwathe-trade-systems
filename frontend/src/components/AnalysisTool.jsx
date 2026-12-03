@@ -36,7 +36,7 @@ const TIMEFRAME_RULES = {
   Multipliers:{units:['Auto'],defaultUnit:'Auto',min:1,max:1,fixed:true,label:'Auto (market dependent)'},
   Digits:{units:['Ticks'],defaultUnit:'Ticks',min:1,max:10,fixed:false},
   Turbos:{units:['Ticks','Minutes'],defaultUnit:'Ticks',min:1,maxMap:{Ticks:10,Minutes:1440},fixed:false},
-  'Ups & Downs':{units:['Ticks','Minutes'],defaultUnit:'Ticks',min:1,maxMap:{Ticks:10,Minutes:1440},fixed:false},
+  'Ups & Downs':{units:['Ticks','Seconds','Minutes','Hours'],defaultUnit:'Ticks',min:5,minMap:{Ticks:5,Seconds:15,Minutes:1,Hours:1},maxMap:{Ticks:10,Seconds:59,Minutes:59,Hours:23},fixed:false},
   'Touch & No Touch':{units:['Ticks','Minutes'],defaultUnit:'Ticks',min:1,maxMap:{Ticks:10,Minutes:1440},fixed:false},
   Vanillas:{units:['Minutes','Hours','Days'],defaultUnit:'Minutes',min:1,maxMap:{Minutes:1440,Hours:24,Days:30},fixed:false}
 }
