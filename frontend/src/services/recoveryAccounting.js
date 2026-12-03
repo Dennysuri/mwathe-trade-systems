@@ -46,8 +46,7 @@ export function recordRecoveryOutcome(ledger, {
 export function nextRecoveryStake(ledger, {
   baseStake = ledger?.baseStake || 1,
   martingaleFactor = 2,
-  netProfitPerUnit,
-  maxStakeMultiplier = 3
+  netProfitPerUnit
 } = {}) {
   const base = Math.max(0.01, Number(baseStake) || 1);
   const deficit = Math.max(0, Number(ledger?.deficit) || 0);
@@ -56,7 +55,6 @@ export function nextRecoveryStake(ledger, {
   }
   const rate = Number(netProfitPerUnit);
   const factor = Math.max(1, Number(martingaleFactor) || 1);
-  const ceiling = base * Math.max(1, Number(maxStakeMultiplier) || 1);
   if (!Number.isFinite(rate) || rate <= 0) {
     return { allowed: false, recovered: false, stake: null, requiredStake: Infinity, deficit,
       reason: 'The quoted contract has no positive net winning return.' };
@@ -64,10 +62,10 @@ export function nextRecoveryStake(ledger, {
   const requiredStake = deficit / rate;
   const configuredProgression = base * factor;
   const stake = Math.max(configuredProgression, requiredStake);
-  if (!Number.isFinite(stake) || stake > ceiling + 0.005) {
+  if (!Number.isFinite(stake) || stake <= 0) {
     return { allowed: false, recovered: false, stake: null, requiredStake: roundMoney(requiredStake), deficit,
-      reason: 'The recovery amount exceeds the configured maximum stake.' };
+      reason: 'The quote-derived recovery stake is not a valid finite amount.' };
   }
   return { allowed: true, recovered: false, stake: roundMoney(stake),
-    requiredStake: roundMoney(requiredStake), deficit, ceiling: roundMoney(ceiling) };
+    requiredStake: roundMoney(requiredStake), deficit };
 }
