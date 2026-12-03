@@ -8,6 +8,7 @@ import { evaluateAccountRisk, getAdaptiveStrategyStatus, getContractDifficulty, 
 import { advancePaperTrials, beginPaperTrial, getPaperForwardSummary, recordSettledContractOutcome } from '../services/paperForwardCalibration'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
+import { seedMarketHistory, recordMarketTick, getMarketBehaviorProfile, isMarketFresh } from '../services/marketBehaviorIntelligence'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -68,6 +69,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const wsRef = useRef(null)
   const tickHistoryRef = useRef({})
   const lastLiveTickAtRef = useRef({})
+  const pipSizeBySymbolRef = useRef({})
   const pendingProposalRef = useRef(null)
   const pendingEntryRef = useRef(null)
   const autoExitRequestedRef = useRef(new Set())
@@ -106,12 +108,14 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
             if (msg.msg_type === 'balance' && msg.balance?.currency) accountCurrencyRef.current = msg.balance.currency
             if (msg.msg_type === 'balance' && msg.balance?.balance !== undefined) { accountBalanceRef.current = Number(msg.balance.balance); setAccountBalance(accountBalanceRef.current) }
             if (msg.msg_type === 'balance' && onBalanceUpdate) onBalanceUpdate(parseFloat(msg.balance.balance))
-            if (msg.msg_type === 'history' && msg.history?.prices) { const symbol = msg.echo_req?.ticks_history || msg.history.symbol; if (symbol) tickHistoryRef.current[symbol] = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500) }
+            if (msg.msg_type === 'history' && msg.history?.prices) { const symbol = msg.echo_req?.ticks_history || msg.history.symbol; if (symbol) { tickHistoryRef.current[symbol] = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500); if (msg.history.pip_size !== null && msg.history.pip_size !== undefined && Number.isInteger(Number(msg.history.pip_size))) pipSizeBySymbolRef.current[symbol] = Number(msg.history.pip_size); seedMarketHistory(symbol, tickHistoryRef.current[symbol], msg.history.pip_size) } }
             if (msg.msg_type === 'tick' && msg.tick?.quote !== undefined) {
               const symbol = msg.tick.symbol
               const current = tickHistoryRef.current[symbol] || []
               tickHistoryRef.current[symbol] = [...current, Number(msg.tick.quote)].slice(-500)
+              if (msg.tick.pip_size !== null && msg.tick.pip_size !== undefined && Number.isInteger(Number(msg.tick.pip_size))) pipSizeBySymbolRef.current[symbol] = Number(msg.tick.pip_size)
               lastLiveTickAtRef.current[symbol] = Date.now()
+              recordMarketTick(symbol, msg.tick.quote, lastLiveTickAtRef.current[symbol], msg.tick.pip_size)
               const paperSettled = advancePaperTrials(symbol, { quote: msg.tick.quote, pipSize: msg.tick.pip_size })
               paperSettled.forEach(row => addLog(`🧪 Forward sample settled: ${row.won ? 'WIN' : 'LOSS'} on ${symbol}; ${row.option} after ${row.duration} ticks.`))
               if (paperSettled.length && isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 300)
@@ -273,13 +277,14 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     // each market window fresh. Relative scores rank markets, not win probabilities.
     const candidates = (await Promise.all(MARKET_SYMBOLS
       .filter(symbol => (contractUnavailableUntilRef.current[symbol] || 0) <= now
-        && now - (lastLiveTickAtRef.current[symbol] || 0) <= 5000)
+        && isMarketFresh(symbol, now))
       .map(async symbol => {
         const ticks = tickHistoryRef.current[symbol] || []
         const report = await evaluateStrategyEnsemble(ticks, {
           tradeType: config.tradeType, subTradeType: config.subTradeType,
           option: config.option, predictedDigit: Number(config.predictedDigit),
-          duration: config.durationValue, timeframeUnit: config.timeframeUnit, symbol
+          duration: config.durationValue, timeframeUnit: config.timeframeUnit, symbol,
+          pipSize: pipSizeBySymbolRef.current[symbol]
         })
         const candidate = report.candidate || report.watchCandidate
         if (!candidate) return null
@@ -287,8 +292,9 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
         const moves = prices.slice(1).map((value, index) => value - prices[index])
         const atr = moves.reduce((sum, value) => sum + Math.abs(value), 0) / Math.max(1, moves.length)
         return { symbol, ticks, atr, drift: ticks.at(-1) - ticks.at(-16), score: candidate.score,
+          edge: Number(candidate.evidence?.conservativeEdge ?? 0), marketProfile: getMarketBehaviorProfile(symbol, now),
           report, option: candidate.option, qualified: Boolean(report.candidate) }
-      }))).filter(Boolean).sort((a,b) => b.score - a.score)
+      }))).filter(Boolean).sort((a,b) => (b.edge - a.edge) || (b.score - a.score))
 
     const executableCandidates = candidates.filter(item => {
       const selectedSignal = { symbol: item.symbol, tradeType: config.tradeType, subTradeType: config.subTradeType, option: config.option === 'Both' ? item.option : config.option, predictedDigit: Number(config.predictedDigit), duration: config.durationValue, timeframeUnit: config.timeframeUnit }
@@ -308,7 +314,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     const ticks = best.ticks, atr = best.atr, drift = best.drift, symbol = best.symbol
     const marketLabel = MARKET_LABEL_BY_SYMBOL[symbol] || symbol
     setSelectedMarket(marketLabel)
-    addLog(`Thamira selected ${marketLabel} (${symbol}); best relative setup score ${best.score}/94; families: ${best.report.candidate.supportingFamilies.join(', ')}.`)
+    addLog(`Thamira selected ${marketLabel} (${symbol}); exact-profile edge ${(best.edge * 100).toFixed(1)} points; observed tick pace ${best.marketProfile.ticksPerMinute === null ? 'building' : best.marketProfile.ticksPerMinute.toFixed(1) + '/min'}; families: ${best.report.candidate.supportingFamilies.join(', ')}.`)
     const direction = drift > 0 ? 'up' : drift < 0 ? 'down' : 'flat'
     let selectedOption = config.option === 'Both' ? best.option : config.option
     const target = config.subTradeType === 'Over/Under' ? Math.max(1, Math.min(8, Number(config.predictedDigit) || 5)) : Math.max(0, Math.min(9, Number(config.predictedDigit) || 0))

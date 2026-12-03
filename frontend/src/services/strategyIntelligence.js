@@ -14,8 +14,12 @@ const variance = xs => {
   return xs.reduce((s, x) => s + (x - m) ** 2, 0) / (xs.length - 1);
 };
 const stdev = xs => Math.sqrt(variance(xs));
-const digitOf = value => {
-  const s = String(value);
+const digitOf = (value, pipSize) => {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return NaN;
+  const precision = Number(pipSize);
+  const s = Number.isInteger(precision) && precision >= 0 && precision <= 10
+    ? numeric.toFixed(precision) : String(value);
   const decimals = s.includes('.') ? s.split('.')[1] : '';
   return Number((decimals || s).slice(-1));
 };
@@ -32,7 +36,7 @@ const result = (name, family, sampleSize, metrics, notes = []) => ({
 });
 
 function digitStrategies(prices, config) {
-  const digits = prices.map(digitOf).filter(d => Number.isInteger(d) && d >= 0 && d <= 9);
+  const digits = prices.map(value => digitOf(value, config.pipSize)).filter(d => Number.isInteger(d) && d >= 0 && d <= 9);
   const target = Number(config.predictedDigit);
   const sub = config.subTradeType;
   const opts = sub === 'Over/Under' ? ['Over', 'Under']
@@ -224,7 +228,13 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
     ? getContractPerformance(historyConfig)
     : { trades: 0, wins: 0, losses: 0, winRate: null, netProfit: 0, sampleSufficient: false };
   const historicallyWeak = historicalPerformance.trades >= 30 && historicalPerformance.netProfit <= 0;
-  const promising = Boolean(candidate && candidate.option !== 'Both' && candidate.score >= 50 && !historicallyWeak);
+  // Digit candidates must show a statistically conservative edge over the exact contract baseline.
+  // A neutral score or a noisy point estimate is not enough to authorize a candidate.
+  const hasDigitStrategies = strategies.some(strategy => strategy.family === 'digit-distribution');
+  const digitEvidenceBacked = !hasDigitStrategies || (Number(candidate?.evidence?.sampleSize) >= 200
+    && Number(candidate?.evidence?.conservativeEdge) > 0);
+  const promising = Boolean(candidate && candidate.option !== 'Both' && candidate.score >= 50
+    && digitEvidenceBacked && !historicallyWeak);
   return {
     ready: true, tradable: false, sampleSize: clean.length, strategies, historicalPerformance,
     candidate: promising ? candidate : null,
