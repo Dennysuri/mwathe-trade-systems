@@ -41,10 +41,12 @@ export function recordRecoveryOutcome(ledger, {
  * Size the next recovery order from the remaining cumulative gap and the
  * current quote's net-profit-per-unit. The configured martingale is the
  * minimum recovery progression; the quote-derived stake may be higher.
- * Never exceed the explicit maximum multiplier.
+ * The configured progression compounds from the previous stake; account and
+ * configured stop-loss guards authorize the resulting amount.
  */
 export function nextRecoveryStake(ledger, {
   baseStake = ledger?.baseStake || 1,
+  currentStake = baseStake,
   martingaleFactor = 2,
   netProfitPerUnit
 } = {}) {
@@ -60,7 +62,7 @@ export function nextRecoveryStake(ledger, {
       reason: 'The quoted contract has no positive net winning return.' };
   }
   const requiredStake = deficit / rate;
-  const configuredProgression = base * factor;
+  const configuredProgression = Math.max(base, Number(currentStake) || base) * factor;
   const stake = Math.max(configuredProgression, requiredStake);
   if (!Number.isFinite(stake) || stake <= 0) {
     return { allowed: false, recovered: false, stake: null, requiredStake: roundMoney(requiredStake), deficit,

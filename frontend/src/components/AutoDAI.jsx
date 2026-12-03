@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, ShieldCheck, Activity, Lock } from 'lucide-react'
 import { boundedNextStake, buildProposal, MARKET_SYMBOLS, VOLATILITY_MARKETS } from '../services/tradingCore'
+import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateStrategyEnsemble, validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome } from '../services/contractOutcomeIntelligence'
 import { evaluateAccountRisk, getAdaptiveStrategyStatus, getContractDifficulty, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
@@ -73,6 +74,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const contractUnavailableUntilRef = useRef({})
   const lastScanStatusRef = useRef('')
   const sessionRef = useRef({totalTrades:0,wins:0,losses:0,lossStreak:0,stake:0.35,pl:0})
+  const recoveryLedgerRef = useRef(createRecoveryLedger(0.35))
   const configRef = useRef({stake,targetProfit,stopLoss})
   configRef.current = {stake,targetProfit,stopLoss,selectedMarket,tradeType,subTradeType,option,predictedDigit,timeframeUnit:'Auto',timeframeMode:'Auto',durationValue:1}
 
@@ -134,8 +136,9 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
             if (msg.msg_type === 'proposal') {
               if (!isRunningRef.current) { pendingEntryRef.current = null; return }
               if (msg.error) {
+                pendingEntryRef.current = null
                 addLog(`❌ Proposal failed: ${msg.error.message || 'Deriv rejected the proposal'}`)
-                if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 3000)
+                if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1000)
               } else {
                 const signal = pendingEntryRef.current
                 if (signal?.tradeType === 'Digits' && signal.timeframeUnit === 'Ticks') {
@@ -158,21 +161,68 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
                     return
                   }
                 }
+                const recoverySignal = pendingEntryRef.current
+                const baseStake = Math.max(0.01, parseFloat(configRef.current.stake) || 0.35)
+                const quoteAsk = Number(msg.proposal.ask_price)
+                const quotePayout = Number(msg.proposal.payout)
+                const netProfitPerUnit = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : null
+                const priorStake = Number(recoverySignal?.recoveryPreviousStake ?? recoverySignal?.stake ?? sessionRef.current.stake) || baseStake
+                const recoveryPlan = netProfitPerUnit > 0
+                  ? nextRecoveryStake(recoveryLedgerRef.current, { baseStake, currentStake: priorStake, martingaleFactor: MARTINGALE_FACTOR, netProfitPerUnit })
+                  : { allowed: true, recovered: recoveryLedgerRef.current.deficit <= 0.005, stake: recoveryLedgerRef.current.deficit > 0.005 ? boundedNextStake(baseStake, priorStake, MARTINGALE_FACTOR, 1) : baseStake, requiredStake: null, deficit: recoveryLedgerRef.current.deficit }
+                if (!recoveryPlan.allowed) {
+                  pendingEntryRef.current = null
+                  addLog(`🛡️ Recovery entry withheld: ${recoveryPlan.reason}`)
+                  if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1000)
+                  return
+                }
+                const quotedStake = Number(recoverySignal?.stake ?? sessionRef.current.stake) || baseStake
+                if (Math.abs(recoveryPlan.stake - quotedStake) > 0.005) {
+                  if (recoverySignal?.recoveryStakeLocked) {
+                    pendingEntryRef.current = null
+                    addLog('🛡️ Recovery quote changed after stake adjustment; rescanning for a fresh quote.')
+                    if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1000)
+                    return
+                  }
+                  pendingEntryRef.current = { ...recoverySignal, stake: recoveryPlan.stake, recoveryStakeLocked: true, recoveryPreviousStake: priorStake }
+                  const adjustedProposal = buildProposal(pendingEntryRef.current, recoveryPlan.stake, accountCurrencyRef.current)
+                  websocket.send(JSON.stringify(adjustedProposal))
+                  return
+                }
+                const recoveryRisk = evaluateAccountRisk({ balance: accountBalanceRef.current, sessionPL: sessionRef.current.pl, targetProfit: configRef.current.targetProfit, stopLoss: configRef.current.stopLoss, nextStake: recoveryPlan.stake })
+                if (!recoveryRisk.allowEntry) {
+                  pendingEntryRef.current = null
+                  addLog(`🛡️ Account guard: ${recoveryRisk.message}. New entries stopped.`)
+                  isRunningRef.current = false; setIsRunning(false)
+                  return
+                }
+                const baseStakeWinProfit = netProfitPerUnit > 0 ? baseStake * netProfitPerUnit : 0
+                pendingEntryRef.current = { ...recoverySignal, stake: recoveryPlan.stake, baseStakeWinProfit, quote: { ask_price: msg.proposal.ask_price, payout: msg.proposal.payout, currency: msg.proposal.currency } }
+                sessionRef.current.stake = recoveryPlan.stake
+                setCurrentStake(recoveryPlan.stake)
                 setTimeout(() => {
-                  if (!isRunningRef.current) { pendingEntryRef.current = null; return }
+                  if (!isRunningRef.current) {
+                    const prior = Number(pendingEntryRef.current?.recoveryPreviousStake ?? pendingEntryRef.current?.stake ?? sessionRef.current.stake)
+                    sessionRef.current.stake = prior
+                    setCurrentStake(prior)
+                    pendingEntryRef.current = null
+                    return
+                  }
                   const gate = validateEntryWindow(pendingEntryRef.current, { maxSignalAgeMs: 15000, proposalBudgetMs: 300, minimumRemainingMs: 250 })
                   if (!gate.valid) {
                     addLog(`⛔ Entry expired before purchase: ${gate.reason}`)
+                    const prior = Number(pendingEntryRef.current?.recoveryPreviousStake ?? pendingEntryRef.current?.stake ?? sessionRef.current.stake)
+                    sessionRef.current.stake = prior
+                    setCurrentStake(prior)
                     pendingEntryRef.current = null
-                    if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1500)
+                    if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1000)
                     return
                   }
-                  pendingEntryRef.current = { ...pendingEntryRef.current, quote: { ask_price: msg.proposal.ask_price, payout: msg.proposal.payout, currency: msg.proposal.currency } }
                   websocket.send(JSON.stringify({ buy: msg.proposal.id, price: msg.proposal.ask_price, req_id: Date.now() }))
                 }, 200)
               }
             }
-            if (msg.msg_type === 'buy') { if (msg.error) { addLog(`❌ Buy failed: ${msg.error.message || 'Deriv rejected the purchase'}`); setCurrentContract(null); if (isRunningRef.current) nextTradeTimer.current=setTimeout(()=>executeTrade(),3000) } else { setCurrentContract({ id: msg.buy.contract_id }); addLog(`✅ Contract: ${msg.buy.contract_id}`); websocket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: msg.buy.contract_id, subscribe: 1, req_id: Date.now() })) } }
+            if (msg.msg_type === 'buy') { if (msg.error) { const prior = Number(pendingEntryRef.current?.recoveryPreviousStake ?? pendingEntryRef.current?.stake ?? sessionRef.current.stake); sessionRef.current.stake = prior; setCurrentStake(prior); pendingEntryRef.current = null; addLog(`❌ Buy failed: ${msg.error.message || 'Deriv rejected the purchase'}`); setCurrentContract(null); if (isRunningRef.current) nextTradeTimer.current=setTimeout(()=>executeTrade(),1000) } else { setCurrentContract({ id: msg.buy.contract_id }); addLog(`✅ Contract: ${msg.buy.contract_id}`); websocket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: msg.buy.contract_id, subscribe: 1, req_id: Date.now() })) } }
             if (msg.msg_type === 'proposal_open_contract') {
               if (!msg.error && msg.proposal_open_contract) {
                 const contract = msg.proposal_open_contract
@@ -288,7 +338,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
       if (adaptiveStatus.blocked) { addLog(`🧠 Strategy recovery pause: this exact strategy is cooling down across all markets.`); nextTradeTimer.current = setTimeout(() => executeTrade(), Math.max(500, adaptiveStatus.blockedUntil - Date.now())); return }
       const proposal = buildProposal(signal,sessionRef.current.stake,accountCurrencyRef.current)
       const reqId = Date.now()
-      pendingProposalRef.current = {proposal,reqId}; pendingEntryRef.current = signal
+      pendingProposalRef.current = {proposal,reqId}; pendingEntryRef.current = { ...signal, stake: sessionRef.current.stake }
       addLog(`🔎 Live setup ${selectedOption}; validating ${proposal.contract_type} with Deriv.`)
       socket.send(JSON.stringify({contracts_for:symbol,req_id:reqId}))
     } catch (error) { addLog(`⛔ ${error.message}`); nextTradeTimer.current = setTimeout(() => executeTrade(), 3000) }
@@ -300,7 +350,8 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     session.totalTrades += 1
     const settledSignal = pendingEntryRef.current || {}
     const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI' })
-    const adaptiveStats = recordAdaptiveOutcome(settledSignal, { profit, stake: session.stake, bot: 'AutoD AI' })
+    recordAdaptiveOutcome(settledSignal, { profit, stake: session.stake, bot: 'AutoD AI' })
+    recoveryLedgerRef.current = recordRecoveryOutcome(recoveryLedgerRef.current, { profit, baseStakeWinProfit: Number(settledSignal.baseStakeWinProfit) || 0 })
     if (settledSignal.tradeType === 'Digits' && settledSignal.timeframeUnit === 'Ticks' && settledSignal.quote) {
       const calibration = recordSettledContractOutcome(settledSignal, { quote: settledSignal.quote, profit, contractId: currentContract?.id })
       if (calibration) addLog(`Forward validation: ${calibration.wins}/${calibration.trades} wins (${calibration.winRate === null ? 'n/a' : (calibration.winRate * 100).toFixed(1) + '%'}); 90% target and quote confidence ${calibration.calibrated ? 'met' : 'not yet met'}.`)
@@ -308,12 +359,18 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     if (outcomeStats) addLog(`Settled ${outcomeStats.trades} exact-profile contracts; ${outcomeStats.wins} wins, ${outcomeStats.losses} losses.`)
     pendingEntryRef.current = null
     if (profit > 0) {
-      session.wins += 1; session.lossStreak = 0; session.stake = parseFloat(config.stake) || 0.35
-      addLog(`✅ AI WON +$${profit.toFixed(2)}`)
+      session.wins += 1; session.lossStreak = 0
+      addLog(`✅ AI WON +${profit.toFixed(2)}`)
     } else {
       session.losses += 1; session.lossStreak += 1
-      session.stake = boundedNextStake(config.stake, session.stake, MARTINGALE_FACTOR, session.lossStreak)
-      addLog(`❌ AI LOST -${profit.toFixed(2)} | Bounded martingale recovery stake ${session.stake.toFixed(2)}.`)
+      addLog(`❌ AI LOST -${profit.toFixed(2)}`)
+    }
+    const baseStake = Math.max(0.01, parseFloat(config.stake) || 0.35)
+    if (recoveryLedgerRef.current.deficit <= 0.005) {
+      session.stake = baseStake
+      addLog('Cumulative recovery complete; base stake restored.')
+    } else {
+      addLog(`Cumulative recovery gap: ${recoveryLedgerRef.current.deficit.toFixed(2)}; next stake will be sized from the next live quote.`)
     }
     session.pl += profit
     setTotalTrades(session.totalTrades);setWins(session.wins);setLosses(session.losses);setConsecutiveLosses(session.lossStreak);setCurrentStake(session.stake);setCurrentPL(session.pl)
@@ -322,11 +379,12 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     if (isRunningRef.current) { addLog(`P/L: ${session.pl.toFixed(2)} | Trades: ${session.totalTrades}`); nextTradeTimer.current=setTimeout(()=>executeTrade(),1000) }
   }
 
-  const startBot = () => { setValidationError(''); if (!ws || ws.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; lastLiveTickAtRef.current={}; MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); nextTradeTimer.current = setTimeout(() => { if (isRunningRef.current) executeTrade() }, 3000) }
+  const startBot = () => { setValidationError(''); if (!ws || ws.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; recoveryLedgerRef.current=createRecoveryLedger(parseFloat(stake)||0.35); shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; lastLiveTickAtRef.current={}; MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); nextTradeTimer.current = setTimeout(() => { if (isRunningRef.current) executeTrade() }, 3000) }
   const stopBot = () => { setIsRunning(false); isRunningRef.current = false; if (nextTradeTimer.current) { clearTimeout(nextTradeTimer.current); nextTradeTimer.current = null }; addLog(`⏹️ AI stopped new entries; any open contract remains monitored until settlement.`) }
   const resetBot = () => {
     if (isRunningRef.current || currentContract) return
     sessionRef.current = {totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake)||0.35,pl:0}
+    recoveryLedgerRef.current = createRecoveryLedger(parseFloat(stake)||0.35)
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(parseFloat(stake)||0.35)
     autoExitRequestedRef.current.clear()
     setLogs([])
