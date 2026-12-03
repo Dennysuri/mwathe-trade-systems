@@ -76,6 +76,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const researchInFlightRef = useRef(false)
   const researchTimerRef = useRef(null)
   const connectionActiveRef = useRef(false)
+  const connectionAttemptRef = useRef(false)
   const historyLoadInFlightRef = useRef(false)
   const researchConfigRef = useRef({})
   researchConfigRef.current = { tradeType, subTradeType, option, predictedDigit: Number(predictedDigit), duration: durationValue, timeframeUnit }
@@ -91,34 +92,43 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   useEffect(() => {
     if (!token || !accountId) return
     connectionActiveRef.current = true
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-          reconnectAttemptsRef.current = 0
-          connectWS()
-        }
-      }
-    }
-    document.addEventListener('visibilitychange', handleVisibility)
-    
+    connectionAttemptRef.current = false
+
     const connectWS = async () => {
-      if (!connectionActiveRef.current) return
+      if (!connectionActiveRef.current || connectionAttemptRef.current) return
+      const existing = wsRef.current
+      if (existing && existing.readyState !== WebSocket.CLOSED) return
+
+      connectionAttemptRef.current = true
       try {
-        const response = await fetch(`https://api.derivws.com/trading/v1/options/accounts/${accountId}/otp`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } })
+        const response = await fetch(`https://api.derivws.com/trading/v1/options/accounts/${accountId}/otp`, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
+        })
         const data = await response.json()
+        if (!connectionActiveRef.current) return
         if (!data.data?.url) throw new Error('No WebSocket URL')
-        if (wsRef.current) wsRef.current.close()
+        // Another visibility/reconnect event may have established the socket
+        // while the OTP request was in flight. Never replace a live socket.
+        if (wsRef.current && wsRef.current.readyState !== WebSocket.CLOSED) return
+
         const ws = new WebSocket(data.data.url)
         wsRef.current = ws
-        ws.onopen = () => { ws.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ })); 
+        ws.onopen = () => {
+          if (wsRef.current !== ws) { ws.close(); return }
+          connectionAttemptRef.current = false
+          ws.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
           reconnectAttemptsRef.current = 0
-          if(isRunningRef.current) addLog('Connection restored.')
+          if (isRunningRef.current) addLog('Deriv connection established; restoring market feeds.')
           if (pingIntervalRef.current) clearInterval(pingIntervalRef.current)
           pingIntervalRef.current = setInterval(() => {
-            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ ping: 1, req_id: reqIdRef.current++ }))
+            if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ ping: 1, req_id: reqIdRef.current++ }))
+            }
           }, 20000)
         }
         ws.onmessage = (event) => {
+          if (wsRef.current !== ws) return
           try {
             const msg = JSON.parse(event.data)
             if (msg.msg_type === 'history' && msg.history?.prices) {
@@ -139,52 +149,74 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
                 liveTickDataRef.current[symbol] = appendTickBuffer(liveTickDataRef.current[symbol], msg.tick.quote)
                 lastLiveAtRef.current[symbol] = Date.now()
                 liveTickCountRef.current[symbol] = (liveTickCountRef.current[symbol] || 0) + 1
-              }
-
-              if (!historySeededRef.current[symbol]) {
+              } else {
                 pendingLiveTicksRef.current[symbol] = appendTickBuffer(pendingLiveTicksRef.current[symbol], msg.tick.quote)
               }
             }
-            if (msg.msg_type === 'balance' && msg.balance?.balance !== undefined) { accountBalanceRef.current = parseFloat(msg.balance.balance); setAccountBalance(accountBalanceRef.current); if (onBalanceUpdate) onBalanceUpdate(accountBalanceRef.current) }
+            if (msg.msg_type === 'balance' && msg.balance?.balance !== undefined) {
+              accountBalanceRef.current = parseFloat(msg.balance.balance)
+              setAccountBalance(accountBalanceRef.current)
+              if (onBalanceUpdate) onBalanceUpdate(accountBalanceRef.current)
+            }
           } catch (e) {}
         }
-        ws.onclose = () => {
-          if (pingIntervalRef.current) clearInterval(pingIntervalRef.current)
+        ws.onclose = (event) => {
+          // A stale socket must never erase the newer socket's subscriptions or
+          // schedule a competing reconnect.
+          if (wsRef.current !== ws) return
+          wsRef.current = null
+          connectionAttemptRef.current = false
+          if (pingIntervalRef.current) { clearInterval(pingIntervalRef.current); pingIntervalRef.current = null }
           historyLoadedRef.current = false
           historyLoadInFlightRef.current = false
           liveTickDataRef.current = {}
           liveTickCountRef.current = {}
           lastLiveAtRef.current = {}
-          // A closed Deriv socket loses every tick subscription. Force all
-          // market history/tick subscriptions to be recreated after reconnect.
           historySeededRef.current = {}
           pendingLiveTicksRef.current = {}
           tickDataRef.current = {}
           if (researchTimerRef.current) { clearInterval(researchTimerRef.current); researchTimerRef.current = null }
-          if (wsRef.current === ws) wsRef.current = null
           if (connectionActiveRef.current) {
+            if (isRunningRef.current) addLog(event.code === 1000
+              ? 'Connection closed; restoring market feeds.'
+              : `Connection interrupted (${event.code}); restoring market feeds.`)
             reconnectAttemptsRef.current++
             const delay = Math.min(3000 * reconnectAttemptsRef.current, 30000)
-            if (reconnectAttemptsRef.current === 20) {
-              addLog('Connection unavailable; retrying.')
-            }
             setTimeout(connectWS, delay)
           }
         }
       } catch (err) {
-        addLog('Connection failed; retrying.')
+        connectionAttemptRef.current = false
         if (connectionActiveRef.current) {
+          addLog('Connection setup failed; retrying.')
           reconnectAttemptsRef.current++
           const delay = Math.min(3000 * reconnectAttemptsRef.current, 30000)
           setTimeout(connectWS, delay)
         }
+      } finally {
+        // Leave the guard owned by the live socket once it has been created.
+        if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
+          connectionAttemptRef.current = false
+        }
       }
     }
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        const ws = wsRef.current
+        if (!ws || ws.readyState === WebSocket.CLOSED) {
+          reconnectAttemptsRef.current = 0
+          connectWS()
+        }
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
     connectWS()
-    return () => { 
+    return () => {
       connectionActiveRef.current = false
+      connectionAttemptRef.current = false
       if (wsRef.current) wsRef.current.close()
-      if (pingIntervalRef.current) clearInterval(pingIntervalRef.current)
+      if (pingIntervalRef.current) { clearInterval(pingIntervalRef.current); pingIntervalRef.current = null }
       document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [token, accountId])
@@ -357,7 +389,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         const currentTarget = refreshedQueue[0]
         if (!currentTarget) {
           if (!hasLoggedScanningRef.current) {
-          addLog('Monitoring markets; waiting for a qualified setup.')
+          const activeFeeds = Number(researchSnapshot.marketCount || 0)
+          addLog(activeFeeds < UNIQUE_MARKETS.length
+            ? `Restoring live market feeds (${activeFeeds}/${UNIQUE_MARKETS.length}); no entry until feeds are current.`
+            : `Monitoring ${activeFeeds} live markets; waiting for a qualified setup.`)
           hasLoggedScanningRef.current = true
         }
         await new Promise(r => setTimeout(r, 1000))
