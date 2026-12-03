@@ -33,6 +33,21 @@ test('entry window rejects stale signals and accepts fresh tick contracts', () =
   assert.equal(fresh.valid,true);
 });
 
+test('one-tick entry is rejected if any newer market tick arrived after the signal', () => {
+  const signal={createdAt:1000,sourceTickAt:1000,option:'Over',timeframeUnit:'Ticks'};
+  const stale=validateEntryWindow(signal,{now:1100,latestTickAt:1101});
+  const fresh=validateEntryWindow(signal,{now:1100,latestTickAt:1000});
+  assert.equal(stale.valid,false);
+  assert.match(stale.reason,/new tick/i);
+  assert.equal(fresh.valid,true);
+});
+
+test('one-tick entry rejects a missing source tick timestamp', () => {
+  const result=validateEntryWindow({createdAt:1000,sourceTickAt:1000,option:'Over',timeframeUnit:'Ticks'},
+    {now:1100,latestTickAt:null});
+  assert.equal(result.valid,false);
+});
+
 test('Thamira ranks a candidate without presenting its score as probability or authorizing a trade', async () => {
   const prices = Array.from({length:300},(_,i)=>100 + Math.sin(i/4)*0.03 + i*0.0008);
   const result = await evaluateStrategyEnsemble(prices,{tradeType:'Ups & Downs',subTradeType:'Rise/Fall',option:'Both'});
