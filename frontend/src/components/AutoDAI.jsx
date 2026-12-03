@@ -108,7 +108,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
             if (msg.msg_type === 'balance' && msg.balance?.currency) accountCurrencyRef.current = msg.balance.currency
             if (msg.msg_type === 'balance' && msg.balance?.balance !== undefined) { accountBalanceRef.current = Number(msg.balance.balance); setAccountBalance(accountBalanceRef.current) }
             if (msg.msg_type === 'balance' && onBalanceUpdate) onBalanceUpdate(parseFloat(msg.balance.balance))
-            if (msg.msg_type === 'history' && msg.history?.prices) { const symbol = msg.echo_req?.ticks_history || msg.history.symbol; if (symbol) { tickHistoryRef.current[symbol] = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500); if (Number.isInteger(Number(msg.history.pip_size))) pipSizeBySymbolRef.current[symbol] = Number(msg.history.pip_size); seedMarketHistory(symbol, tickHistoryRef.current[symbol], msg.history.pip_size) } }
+            if (msg.msg_type === 'history' && msg.history?.prices) { const symbol = msg.echo_req?.ticks_history || msg.history.symbol; if (symbol) { tickHistoryRef.current[symbol] = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500); if (msg.history.pip_size !== null && msg.history.pip_size !== undefined && Number.isInteger(Number(msg.history.pip_size))) pipSizeBySymbolRef.current[symbol] = Number(msg.history.pip_size); seedMarketHistory(symbol, tickHistoryRef.current[symbol], msg.history.pip_size) } }
             if (msg.msg_type === 'tick' && msg.tick?.quote !== undefined) {
               const symbol = msg.tick.symbol
               const current = tickHistoryRef.current[symbol] || []
