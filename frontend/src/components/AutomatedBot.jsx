@@ -388,14 +388,30 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         const refreshedQueue = Date.now() - researchSnapshot.updatedAt <= 2500 ? researchSnapshot.candidates : []
         const currentTarget = refreshedQueue[0]
         if (!currentTarget) {
-          if (!hasLoggedScanningRef.current) {
           const activeFeeds = Number(researchSnapshot.marketCount || 0)
-          addLog(activeFeeds < UNIQUE_MARKETS.length
-            ? `Restoring live market feeds (${activeFeeds}/${UNIQUE_MARKETS.length}); no entry until feeds are current.`
-            : `Monitoring ${activeFeeds} live markets; waiting for a qualified setup.`)
-          hasLoggedScanningRef.current = true
-        }
-        await new Promise(r => setTimeout(r, 1000))
+          const config = researchConfigRef.current
+          const strategyStatus = getAdaptiveStrategyStatus({
+            tradeType: config.tradeType, subTradeType: config.subTradeType,
+            option: config.option, predictedDigit: config.predictedDigit,
+            duration: config.duration, timeframeUnit: config.timeframeUnit
+          })
+          if (strategyStatus.blocked) {
+            const stateKey = `post-loss:${strategyStatus.key}:${strategyStatus.consecutiveLosses}`
+            if (lastResearchNoticeRef.current !== stateKey) {
+              addLog('Post-loss protection active; scanning for a stronger setup.')
+              lastResearchNoticeRef.current = stateKey
+            }
+          } else {
+            const stateKey = activeFeeds < UNIQUE_MARKETS.length
+              ? `feeds:${activeFeeds}` : `monitoring:${activeFeeds}`
+            if (lastResearchNoticeRef.current !== stateKey) {
+              addLog(activeFeeds < UNIQUE_MARKETS.length
+                ? `Restoring live market feeds (${activeFeeds}/${UNIQUE_MARKETS.length}).`
+                : `Monitoring ${activeFeeds} live markets; awaiting a qualified entry.`)
+              lastResearchNoticeRef.current = stateKey
+            }
+          }
+          await new Promise(r => setTimeout(r, 1000))
           continue
         }
         hasLoggedScanningRef.current = false
@@ -408,12 +424,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         // its score after a loss before another entry is eligible.
         const adaptiveGate = getAdaptiveStrategyStatus(signal, Date.now(), currentTarget.score)
         if (adaptiveGate.blocked) {
-          const cooldownKey = `${adaptiveGate.key}:${adaptiveGate.qualityBlocked ? `quality:${adaptiveGate.scoreAfterLossRequired}` : adaptiveGate.blockedUntil}`
-          if (lastResearchNoticeRef.current !== cooldownKey) {
-            addLog(adaptiveGate.qualityBlocked
-              ? 'Waiting for a stronger setup after the previous loss.'
-              : 'Risk control active; entries temporarily paused.')
-            lastResearchNoticeRef.current = cooldownKey
+          const stateKey = `post-loss:${adaptiveGate.key}:${adaptiveGate.consecutiveLosses}`
+          if (lastResearchNoticeRef.current !== stateKey) {
+            addLog('Post-loss protection active; scanning for a stronger setup.')
+            lastResearchNoticeRef.current = stateKey
           }
           await new Promise(resolve => setTimeout(resolve, Math.min(5000, Math.max(500, adaptiveGate.blockedUntil - Date.now()))))
           continue
