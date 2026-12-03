@@ -43,9 +43,14 @@ const theoreticalBaseline = signal => {
 };
 
 const forwardProfile = (signal, currency = 'USD') => {
-  // Keep forward evidence isolated by market as well as exact contract settings.
-  // A pattern observed on one volatility index must never validate another index.
-  return [contractProfile(signal), currency || 'USD', signal.multiplier ?? 'na', signal.growthRate ?? 'na', signal.takeProfit ?? 'na', signal.contractStopLoss ?? 'na'].join('|');
+  // Keep forward evidence isolated by market and contract terms, but do not
+  // fragment Digit/directional samples by session-level target/stop balances.
+  const contractTerms = signal.tradeType === 'Multipliers'
+    ? [signal.multiplier ?? 'na', signal.takeProfit ?? 'na', signal.contractStopLoss ?? 'na']
+    : signal.tradeType === 'Accumulators'
+      ? [signal.growthRate ?? 'na', signal.takeProfit ?? 'na', signal.contractStopLoss ?? 'na']
+      : [];
+  return [contractProfile(signal), currency || 'USD', ...contractTerms].join('|');
 };
 
 const read = () => {
