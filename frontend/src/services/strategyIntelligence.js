@@ -224,7 +224,7 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
     ? getContractPerformance(historyConfig)
     : { trades: 0, wins: 0, losses: 0, winRate: null, netProfit: 0, sampleSufficient: false };
   const historicallyWeak = historicalPerformance.trades >= 30 && historicalPerformance.netProfit <= 0;
-  const promising = Boolean(candidate && candidate.score >= 62 && !historicallyWeak);
+  const promising = Boolean(candidate && candidate.score >= 50 && !historicallyWeak);
   return {
     ready: true, tradable: false, sampleSize: clean.length, strategies, historicalPerformance,
     candidate: promising ? candidate : null,
@@ -232,7 +232,7 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
     decision: historicallyWeak ? 'HISTORICALLY_WEAK' : promising ? 'CANDIDATE' : 'MONITOR',
     reasons: promising
       ? ['A comparatively strong live setup was detected; this score is a ranking aid, not a calibrated win probability.', 'Automated execution remains gated pending independent validation and payout-aware expected value.', historicalPerformance.trades ? `Exact-configuration history: ${historicalPerformance.trades} trades, ${(historicalPerformance.winRate * 100).toFixed(1)}% wins, net ${historicalPerformance.netProfit.toFixed(2)}.` : 'No settled history exists yet for this exact configuration.']
-      : [historicallyWeak ? 'Candidate suppressed: this exact configuration has at least 30 settled trades and non-positive cumulative P/L.' : 'No setup currently meets the relative-strength threshold; continue scanning without a long pause.', historicalPerformance.trades ? `Exact-configuration history: ${historicalPerformance.trades} trades, ${(historicalPerformance.winRate * 100).toFixed(1)}% wins, net ${historicalPerformance.netProfit.toFixed(2)}.` : 'No settled history exists yet for this exact configuration.']
+      : [historicallyWeak ? 'Candidate suppressed: this exact configuration has at least 30 settled trades and non-positive cumulative P/L.' : 'No directional setup is currently supported by the live evidence; continue scanning.', historicalPerformance.trades ? `Exact-configuration history: ${historicalPerformance.trades} trades, ${(historicalPerformance.winRate * 100).toFixed(1)}% wins, net ${historicalPerformance.netProfit.toFixed(2)}.` : 'No settled history exists yet for this exact configuration.']
   };
 }
 
