@@ -4,7 +4,7 @@ import { boundedNextStake, buildProposal, MARKET_SYMBOLS, VOLATILITY_MARKETS } f
 import { evaluateStrategyEnsemble, validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome } from '../services/contractOutcomeIntelligence'
 import { evaluateAccountRisk, getAdaptiveStrategyStatus, getContractDifficulty, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
-import { advancePaperTrials, beginPaperTrial, getPaperForwardSummary } from '../services/paperForwardCalibration'
+import { advancePaperTrials, beginPaperTrial, getPaperForwardSummary, recordSettledContractOutcome } from '../services/paperForwardCalibration'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 
@@ -62,11 +62,6 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const shouldAutoScrollRef = useRef(true)
   const accountCurrencyRef = useRef('USD')
   const accountBalanceRef = useRef(null)
-  const marketCooldownUntilRef = useRef({})
-  const recentOutcomesRef = useRef([])
-  const performanceCooldownUntilRef = useRef(0)
-  const performanceRecoveryUntilRef = useRef(0)
-  const lastPerformancePauseNoticeRef = useRef(0)
   const nextTradeTimer = useRef(null)
   const isRunningRef = useRef(false)
   const wsRef = useRef(null)
@@ -76,6 +71,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const pendingEntryRef = useRef(null)
   const autoExitRequestedRef = useRef(new Set())
   const contractUnavailableUntilRef = useRef({})
+  const lastScanStatusRef = useRef('')
   const sessionRef = useRef({totalTrades:0,wins:0,losses:0,lossStreak:0,stake:0.35,pl:0})
   const configRef = useRef({stake,targetProfit,stopLoss})
   configRef.current = {stake,targetProfit,stopLoss,selectedMarket,tradeType,subTradeType,option,predictedDigit,timeframeUnit:'Auto',timeframeMode:'Auto',durationValue:1}
@@ -144,7 +140,8 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
                 const signal = pendingEntryRef.current
                 if (signal?.tradeType === 'Digits' && signal.timeframeUnit === 'Ticks') {
                   const calibration = getPaperForwardSummary(signal)
-                  if (!calibration.calibrated) {
+                  const isDemoAccount = /^VRTC/i.test(String(accountId || ''))
+                  if (!calibration.calibrated && !isDemoAccount) {
                     const started = beginPaperTrial({ ...signal, id: `paper-${signal.symbol}-${Date.now()}` }, {
                       quote: { askPrice: msg.proposal.ask_price, payout: msg.proposal.payout,
                         currency: msg.proposal.currency, quotedAt: Date.now() }
@@ -152,7 +149,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
                     pendingEntryRef.current = null
                     if (started) {
                       const difficulty = getContractDifficulty(signal)
-                      addLog(`🧪 Calibration-only trial started for ${signal.subTradeType}/${signal.option} on ${signal.symbol}; theoretical baseline ${difficulty.theoreticalWinChance === null ? 'n/a' : (difficulty.theoreticalWinChance * 100).toFixed(1) + '%'}; exact profile barrier ${signal.predictedDigit ?? 'n/a'}, duration ${signal.duration} ${signal.timeframeUnit}; ${calibration.wins}/${calibration.trades} wins, ${calibration.trades}/200 settled samples, 70% observed-win target plus quote break-even confidence required; no purchase sent.`)
+                      addLog(`🧪 Calibration-only trial started for ${signal.subTradeType}/${signal.option} on ${signal.symbol}; theoretical baseline ${difficulty.theoreticalWinChance === null ? 'n/a' : (difficulty.theoreticalWinChance * 100).toFixed(1) + '%'}; exact profile barrier ${signal.predictedDigit ?? 'n/a'}, duration ${signal.duration} ${signal.timeframeUnit}; ${calibration.wins}/${calibration.trades} wins, ${calibration.trades}/200 settled samples, 90% full and recent win-rate target plus quote break-even confidence required; real-account purchase withheld.`)
                     }
                     else {
                       addLog('🛡️ No valid quote-matched calibration trial could be started; refusing this digit entry.')
@@ -170,6 +167,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
                     if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1500)
                     return
                   }
+                  pendingEntryRef.current = { ...pendingEntryRef.current, quote: { ask_price: msg.proposal.ask_price, payout: msg.proposal.payout, currency: msg.proposal.currency } }
                   websocket.send(JSON.stringify({ buy: msg.proposal.id, price: msg.proposal.ask_price, req_id: Date.now() }))
                 }, 200)
               }
@@ -220,20 +218,11 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     const config = configRef.current
     if (!socket || socket.readyState !== WebSocket.OPEN || !isRunningRef.current) return
     const now = Date.now()
-    if (performanceCooldownUntilRef.current > now) {
-      if (lastPerformancePauseNoticeRef.current !== performanceCooldownUntilRef.current) {
-        addLog(`🛡️ Performance circuit breaker: no new entries for ${Math.ceil((performanceCooldownUntilRef.current-now)/1000)}s after the last 8 settled trades were net negative.`)
-        lastPerformancePauseNoticeRef.current = performanceCooldownUntilRef.current
-      }
-      nextTradeTimer.current = setTimeout(() => executeTrade(), Math.min(5000, Math.max(500, performanceCooldownUntilRef.current-now)))
-      return
-    }
     // Thamira evaluates the same contract-specific strategy ensemble on every
     // live market. Historical ticks seed the model; current subscribed ticks keep
     // each market window fresh. Relative scores rank markets, not win probabilities.
     const candidates = (await Promise.all(MARKET_SYMBOLS
       .filter(symbol => (contractUnavailableUntilRef.current[symbol] || 0) <= now
-        && (marketCooldownUntilRef.current[symbol] || 0) <= now
         && now - (lastLiveTickAtRef.current[symbol] || 0) <= 5000)
       .map(async symbol => {
         const ticks = tickHistoryRef.current[symbol] || []
@@ -256,13 +245,15 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
       return item.qualified && !getAdaptiveStrategyStatus(selectedSignal, now).blocked
     })
     if (!executableCandidates.length) {
-      const watch = candidates[0]
-      addLog(watch
-        ? `Thamira watchlist leader: ${MARKET_LABEL_BY_SYMBOL[watch.symbol] || watch.symbol}, ${watch.option}, relative score ${watch.score}/94. Not execution-qualified: ${watch.report.reasons?.[0] || 'insufficient validation'}.`
-        : 'Thamira is refreshing all 13 market windows; no evaluable candidate is ready yet.')
+      const scanState = candidates.length ? 'awaiting-qualified-setup' : 'building-live-evidence'
+      if (lastScanStatusRef.current !== scanState) {
+        addLog(candidates.length ? 'Scanning 13 markets; no setup has cleared the live contract checks yet.' : 'Scanning 13 markets; live evidence is still building.')
+        lastScanStatusRef.current = scanState
+      }
       nextTradeTimer.current=setTimeout(()=>executeTrade(),1000)
       return
     }
+    lastScanStatusRef.current = ''
     const best = executableCandidates[0]
     const ticks = best.ticks, atr = best.atr, drift = best.drift, symbol = best.symbol
     const marketLabel = MARKET_LABEL_BY_SYMBOL[symbol] || symbol
@@ -310,8 +301,11 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     const settledSignal = pendingEntryRef.current || {}
     const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI' })
     const adaptiveStats = recordAdaptiveOutcome(settledSignal, { profit, stake: session.stake, bot: 'AutoD AI' })
-    addLog(`🧠 Strategy profile: ${adaptiveStats.consecutiveLosses} consecutive losses across markets; ${adaptiveStats.trades} recent outcomes; win rate ${adaptiveStats.winRate === null ? 'n/a' : (adaptiveStats.winRate * 100).toFixed(1) + '%'} (70% target).`)
-    if (outcomeStats) addLog(`Thamira history: ${outcomeStats.trades} settled for this exact setup; win rate ${outcomeStats.winRate === null ? 'n/a' : (outcomeStats.winRate * 100).toFixed(1) + '%'}.`)
+    if (settledSignal.tradeType === 'Digits' && settledSignal.timeframeUnit === 'Ticks' && settledSignal.quote) {
+      const calibration = recordSettledContractOutcome(settledSignal, { quote: settledSignal.quote, profit, contractId: currentContract?.id })
+      if (calibration) addLog(`Forward validation: ${calibration.wins}/${calibration.trades} wins (${calibration.winRate === null ? 'n/a' : (calibration.winRate * 100).toFixed(1) + '%'}); 90% target and quote confidence ${calibration.calibrated ? 'met' : 'not yet met'}.`)
+    }
+    if (outcomeStats) addLog(`Settled ${outcomeStats.trades} exact-profile contracts; ${outcomeStats.wins} wins, ${outcomeStats.losses} losses.`)
     pendingEntryRef.current = null
     if (profit > 0) {
       session.wins += 1; session.lossStreak = 0; session.stake = parseFloat(config.stake) || 0.35
@@ -319,33 +313,22 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     } else {
       session.losses += 1; session.lossStreak += 1
       session.stake = boundedNextStake(config.stake, session.stake, MARTINGALE_FACTOR, session.lossStreak)
-      const lostSymbol = settledSignal.symbol
-      if (lostSymbol) marketCooldownUntilRef.current[lostSymbol] = Date.now() + (session.lossStreak >= 2 ? 120000 : 60000)
       addLog(`❌ AI LOST -${profit.toFixed(2)} | Bounded martingale recovery stake ${session.stake.toFixed(2)}.`)
-      if (session.lossStreak >= 2) addLog(`🛡️ Loss recovery: next setup requires scan score ${session.lossStreak >= 3 ? 6.5 : 5.0}+ and the losing market is cooling down.`)
     }
     session.pl += profit
-    recentOutcomesRef.current = [...recentOutcomesRef.current, profit].slice(-8)
-    if (recentOutcomesRef.current.length === 8 && recentOutcomesRef.current.reduce((sum,value)=>sum+value,0) <= 0) {
-      performanceCooldownUntilRef.current = Date.now() + 180000
-      performanceRecoveryUntilRef.current = Date.now() + 480000
-      addLog('🛡️ Eight-trade performance guard: latest 8 settled contracts are net negative. Pausing entries for 3 minutes; then require scan score 6.5+ for 5 minutes.')
-    }
     setTotalTrades(session.totalTrades);setWins(session.wins);setLosses(session.losses);setConsecutiveLosses(session.lossStreak);setCurrentStake(session.stake);setCurrentPL(session.pl)
     if (session.pl >= parseFloat(config.targetProfit)) { addLog(`🎯 Target hit! $${session.pl.toFixed(2)}`); setIsRunning(false); isRunningRef.current=false; return }
     if (session.pl <= -parseFloat(config.stopLoss)) { addLog(`🛑 Stop loss $${session.pl.toFixed(2)}`); setIsRunning(false); isRunningRef.current=false; return }
-    if (session.lossStreak >= 4) { addLog('🛑 Four consecutive losses: AutoD AI safety stop. Review the session before restarting.'); setIsRunning(false); isRunningRef.current=false; return }
-    if (isRunningRef.current) { const cooldownMs = session.lossStreak >= 3 ? 90000 : session.lossStreak >= 2 ? 45000 : session.lossStreak === 1 ? 15000 : 5000; addLog(`P/L: ${session.pl.toFixed(2)} | Trades: ${session.totalTrades}`); addLog(`🧊 Waiting ${Math.round(cooldownMs/1000)}s before next independent scan.`); nextTradeTimer.current=setTimeout(()=>executeTrade(),cooldownMs) }
+    if (isRunningRef.current) { addLog(`P/L: ${session.pl.toFixed(2)} | Trades: ${session.totalTrades}`); nextTradeTimer.current=setTimeout(()=>executeTrade(),1000) }
   }
 
-  const startBot = () => { setValidationError(''); if (!ws || ws.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); marketCooldownUntilRef.current={}; recentOutcomesRef.current=[]; performanceCooldownUntilRef.current=0; performanceRecoveryUntilRef.current=0; lastPerformancePauseNoticeRef.current=0; sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; lastLiveTickAtRef.current={}; MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); nextTradeTimer.current = setTimeout(() => { if (isRunningRef.current) executeTrade() }, 3000) }
+  const startBot = () => { setValidationError(''); if (!ws || ws.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; lastLiveTickAtRef.current={}; MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); nextTradeTimer.current = setTimeout(() => { if (isRunningRef.current) executeTrade() }, 3000) }
   const stopBot = () => { setIsRunning(false); isRunningRef.current = false; if (nextTradeTimer.current) { clearTimeout(nextTradeTimer.current); nextTradeTimer.current = null }; addLog(`⏹️ AI stopped new entries; any open contract remains monitored until settlement.`) }
   const resetBot = () => {
     if (isRunningRef.current || currentContract) return
     sessionRef.current = {totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake)||0.35,pl:0}
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(parseFloat(stake)||0.35)
-    recentOutcomesRef.current = []; marketCooldownUntilRef.current = {}; autoExitRequestedRef.current.clear()
-    performanceCooldownUntilRef.current = 0; performanceRecoveryUntilRef.current = 0; lastPerformancePauseNoticeRef.current = 0
+    autoExitRequestedRef.current.clear()
     setLogs([])
     try { localStorage.removeItem('mwathe:autod-ai-logs:v1') } catch {}
     shouldAutoScrollRef.current=true
