@@ -4,7 +4,7 @@ import { boundedNextStake, buildProposal, MARKET_SYMBOLS, VOLATILITY_MARKETS } f
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateStrategyEnsemble, validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getForwardContractCalibration } from '../services/contractOutcomeIntelligence'
-import { evaluateAccountRisk, getAdaptiveStrategyStatus, getContractDifficulty, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
+import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { seedMarketHistory, recordMarketTick, getMarketBehaviorProfile, isMarketFresh } from '../services/marketBehaviorIntelligence'
