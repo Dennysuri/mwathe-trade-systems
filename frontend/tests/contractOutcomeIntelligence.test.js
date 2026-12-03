@@ -62,7 +62,7 @@ test('digit calibration target adapts to the exact barrier baseline', () => {
   const over8={symbol:'R_100',tradeType:'Digits',subTradeType:'Over/Under',option:'Over',
     predictedDigit:8,barrier:'8',duration:1,timeframeUnit:'Ticks'};
   for(let i=0;i<200;i++){
-    recordContractOutcome(over8,{profit:i<50?9:-1,stake:1,contractId:`over8-${i}`,
+    recordContractOutcome(over8,{profit:i%4===0?9:-1,stake:1,contractId:`over8-${i}`,
       accountType:'demo',quote:{ask_price:1,payout:10,currency:'USD'}});
   }
   const result=getForwardContractCalibration(over8,'USD');
@@ -76,7 +76,7 @@ test('current proposal break-even is included in the calibration gate', () => {
   const over8={symbol:'R_100',tradeType:'Digits',subTradeType:'Over/Under',option:'Over',
     predictedDigit:8,barrier:'8',duration:1,timeframeUnit:'Ticks'};
   for(let i=0;i<200;i++){
-    recordContractOutcome(over8,{profit:i<50?9:-1,stake:1,contractId:`quote-${i}`,
+    recordContractOutcome(over8,{profit:i%4===0?9:-1,stake:1,contractId:`quote-${i}`,
       accountType:'demo',quote:{ask_price:1,payout:10,currency:'USD'}});
   }
   const goodQuote=getForwardContractCalibration(over8,'USD',{ask_price:1,payout:10});
