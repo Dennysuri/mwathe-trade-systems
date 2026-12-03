@@ -57,7 +57,7 @@ export function recordAdaptiveOutcome(signal, { profit, stake, score = signal?.s
   return getAdaptiveStrategyStatus(signal, now);
 }
 
-export function getAdaptiveStrategyStatus(signal = {}, now = Date.now(), candidateScore = signal?.setupScore) {
+export function getAdaptiveStrategyStatus(signal = {}, now = Date.now()) {
   const key = adaptiveStrategyKey(signal);
   const matching = readRows().filter(row => row.key === key).slice(-100);
   let consecutiveLosses = 0;
@@ -66,23 +66,14 @@ export function getAdaptiveStrategyStatus(signal = {}, now = Date.now(), candida
   const trades = matching.length;
   const winRate = trades ? wins / trades : null;
   const netProfit = matching.reduce((sum, row) => sum + Number(row.profit || 0), 0);
-  const last = matching.at(-1);
-  const cooldownMs = consecutiveLosses >= 3 ? 15 * 60_000
-    : consecutiveLosses === 2 ? 5 * 60_000
-    : consecutiveLosses === 1 ? 45_000 : 0;
-  const blockedUntil = last && cooldownMs ? last.settledAt + cooldownMs : 0;
-  const scoreAfterLossRequired = consecutiveLosses > 0 && last?.score !== null
-    && last?.score !== undefined && Number.isFinite(Number(last.score))
-    ? Number(last.score) : null;
-  const scoreAfterLossBlocked = scoreAfterLossRequired !== null
-    && (!Number.isFinite(Number(candidateScore)) || Number(candidateScore) <= scoreAfterLossRequired);
-  const qualityBlockedUntil = scoreAfterLossBlocked ? now + 500 : 0;
   const difficulty = getContractDifficulty(signal);
+  // Loss history is diagnostic and informs performance reporting. It must not
+  // impose arbitrary 45s/5m/15m pauses or treat a higher setup score as a
+  // probability improvement. Entry authorization belongs to quote, forward
+  // validation (real accounts), freshness, balance, and user risk parameters.
   return { key, trades, wins, losses: trades - wins, winRate, netProfit,
-    consecutiveLosses, blocked: blockedUntil > now || scoreAfterLossBlocked,
-    blockedUntil: blockedUntil > now ? blockedUntil : qualityBlockedUntil,
-    qualityBlocked: scoreAfterLossBlocked, scoreAfterLossRequired, difficulty,
-    targetWinRate: 0.9,
+    consecutiveLosses, blocked: false, blockedUntil: 0, qualityBlocked: false,
+    scoreAfterLossRequired: null, difficulty, targetWinRate: 0.9,
     winRateTargetMet: trades >= 100 && winRate >= 0.9,
     status: trades < 100 ? 'building-evidence' : winRate >= 0.9 ? 'target-met' : 'below-target' };
 }
