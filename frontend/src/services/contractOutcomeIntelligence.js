@@ -1,6 +1,6 @@
 const STORAGE_KEY = 'mwathe:contract-outcomes:v1';
 const MAX_RECORDS = 5000;
-const FORWARD_STORAGE_KEY = 'mwathe:contract-forward-outcomes:v1';
+const FORWARD_STORAGE_KEY = 'mwathe:contract-forward-outcomes:v2';
 const MIN_FORWARD_TRADES = 200;
 const TARGET_WIN_RATE = 0.90;
 const SAFETY_MARGIN = 0.02;
@@ -25,7 +25,13 @@ const wilsonLowerBound = (wins, trades, z = 1.96) => {
   return Math.max(0, (center - spread) / denominator);
 };
 
-const forwardProfile = (signal, currency = 'USD') => [contractProfile(signal), currency || 'USD', signal.multiplier ?? 'na', signal.growthRate ?? 'na', signal.takeProfit ?? 'na', signal.contractStopLoss ?? 'na'].join('|');
+const forwardProfile = (signal, currency = 'USD') => {
+  // Forward evidence is pooled across the 13 monitored markets, but never
+  // across different contract rules, barriers, durations, or quote currencies.
+  const profile = contractProfile(signal).split('|');
+  profile[0] = 'all-monitored-markets';
+  return [profile.join('|'), currency || 'USD', signal.multiplier ?? 'na', signal.growthRate ?? 'na', signal.takeProfit ?? 'na', signal.contractStopLoss ?? 'na'].join('|');
+};
 
 const read = () => {
   try {
@@ -63,9 +69,11 @@ export function recordContractOutcome(signal, { profit, stake, contractId, bot =
     stake: Math.max(0, Number(stake) || 0), won: Number(profit) > 0,
     contractId: contractId ? String(contractId) : null, bot, settledAt: Date.now()
   };
-  records.push(row);
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(records.slice(-MAX_RECORDS))); }
-  catch { /* Keep trading independent from optional browser storage. */ }
+  if (!contractId || !records.some(item => String(item.contractId) === String(contractId))) {
+    records.push(row);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(records.slice(-MAX_RECORDS))); }
+    catch { /* Keep trading independent from optional browser storage. */ }
+  }
   const askPrice = Number(quote?.ask_price ?? quote?.askPrice);
   const payout = Number(quote?.payout);
   if (accountType === 'demo' && contractId && Number.isFinite(askPrice) && Number.isFinite(payout)
@@ -100,12 +108,6 @@ export function getContractPerformance(signal = {}) {
   };
 }
 
-/**
- * Forward evidence is sourced only from broker-settled DEMO contracts. The
- * profile key includes every contract-defining field plus currency. This
- * same calibration gate can therefore protect every supported contract family
- * without pretending that their settlement rules are identical.
- */
 export function getForwardContractCalibration(signal = {}, currency = 'USD') {
   const key = forwardProfile(signal, currency);
   const matching = readForward().filter(row => row.key === key && row.accountType === 'demo'
