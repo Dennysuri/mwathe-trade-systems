@@ -78,6 +78,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const connectionActiveRef = useRef(false)
   const connectionAttemptRef = useRef(false)
   const historyLoadInFlightRef = useRef(false)
+  const activeContractMonitorRef = useRef(null)
   const researchConfigRef = useRef({})
   researchConfigRef.current = { tradeType, subTradeType, option, predictedDigit: Number(predictedDigit), duration: durationValue, timeframeUnit }
 
@@ -120,6 +121,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           ws.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
           reconnectAttemptsRef.current = 0
           if (isRunningRef.current) addLog('Deriv connection established; restoring market feeds.')
+          // Keep settlement tracking attached across socket reconnects. A bought
+          // contract must still update P/L and recovery even if the feed drops.
+          activeContractMonitorRef.current?.attach?.(ws)
           if (pingIntervalRef.current) clearInterval(pingIntervalRef.current)
           pingIntervalRef.current = setInterval(() => {
             if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) {
@@ -166,6 +170,13 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           if (wsRef.current !== ws) return
           wsRef.current = null
           connectionAttemptRef.current = false
+          const pendingSettlement = activeContractMonitorRef.current
+          if (pendingSettlement?.socket === ws) {
+            if (pendingSettlement.handler) ws.removeEventListener('message', pendingSettlement.handler)
+            pendingSettlement.socket = null
+            pendingSettlement.handler = null
+            pendingSettlement.subscriptionId = null
+          }
           if (pingIntervalRef.current) { clearInterval(pingIntervalRef.current); pingIntervalRef.current = null }
           historyLoadedRef.current = false
           historyLoadInFlightRef.current = false
@@ -288,28 +299,41 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
 
   const monitorContract = (contract_id) => {
     return new Promise((resolve) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return resolve(null)
-      let sub_id = null
-      const onMessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data)
-          if (msg.msg_type === 'proposal_open_contract' && msg.proposal_open_contract?.contract_id === contract_id) {
-            if (msg.subscription?.id) sub_id = msg.subscription.id
-            if (msg.proposal_open_contract.is_sold) {
-              wsRef.current.removeEventListener('message', onMessage)
-              if (sub_id) wsRef.current.send(JSON.stringify({ forget: sub_id, req_id: reqIdRef.current++ }))
-              if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-                wsRef.current.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }));
+      const monitor = {
+        contractId: contract_id, socket: null, handler: null, subscriptionId: null, settled: false,
+        attach: (socket) => {
+          if (monitor.settled || !socket || socket.readyState !== WebSocket.OPEN) return
+          if (monitor.socket && monitor.handler) monitor.socket.removeEventListener('message', monitor.handler)
+          monitor.socket = socket
+          monitor.handler = (event) => {
+            try {
+              const msg = JSON.parse(event.data)
+              if (msg.msg_type !== 'proposal_open_contract'
+                  || msg.proposal_open_contract?.contract_id !== contract_id) return
+              if (msg.subscription?.id) monitor.subscriptionId = msg.subscription.id
+              const contract = msg.proposal_open_contract
+              if (contract.is_sold) {
+                monitor.settled = true
+                socket.removeEventListener('message', monitor.handler)
+                if (monitor.subscriptionId && socket.readyState === WebSocket.OPEN) {
+                  socket.send(JSON.stringify({ forget: monitor.subscriptionId, req_id: reqIdRef.current++ }))
+                }
+                if (activeContractMonitorRef.current === monitor) activeContractMonitorRef.current = null
+                if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                  wsRef.current.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
+                }
+                resolve(contract)
+              } else {
+                setCurrentPL(sessionPLRef.current + parseFloat(contract.profit || 0))
               }
-              resolve(msg.proposal_open_contract)
-            } else {
-              setCurrentPL(sessionPLRef.current + parseFloat(msg.proposal_open_contract.profit || 0))
-            }
+            } catch (e) {}
           }
-        } catch (e) {}
+          socket.addEventListener('message', monitor.handler)
+          socket.send(JSON.stringify({ proposal_open_contract: 1, contract_id, subscribe: 1, req_id: reqIdRef.current++ }))
+        }
       }
-      wsRef.current.addEventListener('message', onMessage)
-      wsRef.current.send(JSON.stringify({ proposal_open_contract: 1, contract_id, subscribe: 1, req_id: reqIdRef.current++ }))
+      activeContractMonitorRef.current = monitor
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) monitor.attach(wsRef.current)
     })
   }
 
