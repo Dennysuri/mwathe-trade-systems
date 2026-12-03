@@ -25,6 +25,23 @@ const wilsonLowerBound = (wins, trades, z = 1.96) => {
   return Math.max(0, (center - spread) / denominator);
 };
 
+const theoreticalBaseline = signal => {
+  if (signal?.tradeType !== 'Digits') return null;
+  const target = Number(signal.predictedDigit);
+  if (signal.subTradeType === 'Over/Under' && Number.isInteger(target)) {
+    if (signal.option === 'Over' && target >= 0 && target <= 8) return (9 - target) / 10;
+    if (signal.option === 'Under' && target >= 1 && target <= 9) return target / 10;
+  }
+  if (signal.subTradeType === 'Matches/Differs') {
+    if (signal.option === 'Matches') return 0.1;
+    if (signal.option === 'Differs') return 0.9;
+  }
+  if (signal.subTradeType === 'Even/Odd') {
+    if (signal.option === 'Even' || signal.option === 'Odd') return 0.5;
+  }
+  return null;
+};
+
 const forwardProfile = (signal, currency = 'USD') => {
   // Keep forward evidence isolated by market as well as exact contract settings.
   // A pattern observed on one volatility index must never validate another index.
@@ -106,7 +123,7 @@ export function getContractPerformance(signal = {}) {
   };
 }
 
-export function getForwardContractCalibration(signal = {}, currency = 'USD') {
+export function getForwardContractCalibration(signal = {}, currency = 'USD', currentQuote = null) {
   const key = forwardProfile(signal, currency);
   const matching = readForward().filter(row => row.key === key && row.accountType === 'demo'
     && Number.isFinite(row.breakEvenRate) && row.breakEvenRate > 0 && row.breakEvenRate < 1);
@@ -118,15 +135,30 @@ export function getForwardContractCalibration(signal = {}, currency = 'USD') {
   const recentWins = recent.filter(row => row.won).length;
   const recentWinRate = recentTrades ? recentWins / recentTrades : null;
   const lowerBound = wilsonLowerBound(wins, trades);
-  const maxBreakEvenRate = trades ? Math.max(...matching.map(row => row.breakEvenRate)) : null;
-  const calibrated = trades >= MIN_FORWARD_TRADES && winRate >= TARGET_WIN_RATE
-    && recentTrades >= 50 && recentWinRate >= TARGET_WIN_RATE
-    && lowerBound !== null && maxBreakEvenRate !== null
-    && lowerBound > maxBreakEvenRate + SAFETY_MARGIN;
+  const recentLowerBound = wilsonLowerBound(recentWins, recentTrades);
+  const historicalBreakEven = trades ? Math.max(...matching.map(row => row.breakEvenRate)) : null;
+  const askPrice = Number(currentQuote?.ask_price ?? currentQuote?.askPrice);
+  const payout = Number(currentQuote?.payout);
+  const currentBreakEvenRate = Number.isFinite(askPrice) && Number.isFinite(payout)
+    && askPrice > 0 && payout > askPrice ? askPrice / payout : null;
+  const breakEvenValues = [historicalBreakEven, currentBreakEvenRate].filter(Number.isFinite);
+  const maxBreakEvenRate = breakEvenValues.length ? Math.max(...breakEvenValues) : null;
+  const baseline = theoreticalBaseline(signal);
+  // Harder Digit barriers are judged against their own theoretical hit rate;
+  // non-Digit families retain the 90% target. All families must still beat
+  // the actual quote break-even rate with conservative statistical evidence.
+  const targetWinRate = baseline === null ? TARGET_WIN_RATE
+    : Math.min(0.99, baseline + Math.max(0.02, (1 - baseline) * 0.1));
+  const calibrated = trades >= MIN_FORWARD_TRADES && winRate >= targetWinRate
+    && recentTrades >= 50 && recentWinRate >= targetWinRate
+    && lowerBound !== null && recentLowerBound !== null && maxBreakEvenRate !== null
+    && lowerBound > maxBreakEvenRate + SAFETY_MARGIN
+    && recentLowerBound > maxBreakEvenRate + SAFETY_MARGIN;
   return {
     key, trades, wins, losses: trades - wins, winRate,
-    recentTrades, recentWins, recentWinRate, lowerBound, maxBreakEvenRate,
-    minTrades: MIN_FORWARD_TRADES, targetWinRate: TARGET_WIN_RATE,
+    recentTrades, recentWins, recentWinRate, lowerBound, recentLowerBound,
+    theoreticalBaseline: baseline, maxBreakEvenRate, currentBreakEvenRate,
+    minTrades: MIN_FORWARD_TRADES, targetWinRate,
     safetyMargin: SAFETY_MARGIN, calibrated
   };
 }
