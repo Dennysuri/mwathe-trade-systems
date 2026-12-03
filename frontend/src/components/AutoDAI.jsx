@@ -113,7 +113,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
               const symbol = msg.tick.symbol
               const current = tickHistoryRef.current[symbol] || []
               tickHistoryRef.current[symbol] = [...current, Number(msg.tick.quote)].slice(-500)
-              if (Number.isInteger(Number(msg.tick.pip_size))) pipSizeBySymbolRef.current[symbol] = Number(msg.tick.pip_size)
+              if (msg.tick.pip_size !== null && msg.tick.pip_size !== undefined && Number.isInteger(Number(msg.tick.pip_size))) pipSizeBySymbolRef.current[symbol] = Number(msg.tick.pip_size)
               lastLiveTickAtRef.current[symbol] = Date.now()
               recordMarketTick(symbol, msg.tick.quote, lastLiveTickAtRef.current[symbol], msg.tick.pip_size)
               const paperSettled = advancePaperTrials(symbol, { quote: msg.tick.quote, pipSize: msg.tick.pip_size })
