@@ -230,7 +230,8 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
   const historicallyWeak = historicalPerformance.trades >= 30 && historicalPerformance.netProfit <= 0;
   // Digit candidates must show a statistically conservative edge over the exact contract baseline.
   // A neutral score or a noisy point estimate is not enough to authorize a candidate.
-  const digitEvidenceBacked = !digit || (Number(candidate?.evidence?.sampleSize) >= 200
+  const hasDigitStrategies = strategies.some(strategy => strategy.family === 'digit-distribution');
+  const digitEvidenceBacked = !hasDigitStrategies || (Number(candidate?.evidence?.sampleSize) >= 200
     && Number(candidate?.evidence?.conservativeEdge) > 0);
   const promising = Boolean(candidate && candidate.option !== 'Both' && candidate.score >= 50
     && digitEvidenceBacked && !historicallyWeak);
