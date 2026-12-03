@@ -282,7 +282,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
       : (config.tradeType==='Touch & No Touch'||config.subTradeType==='Higher/Lower') ? ((config.tradeType==='Touch & No Touch'?direction==='down':isDown)?'-':'+')+Math.max(atr*(config.tradeType==='Touch & No Touch'?3:2),Math.abs(ticks.at(-1))*0.0001).toFixed(4) : ''
     try {
       const timing = resolveAutoContractTiming({tradeType:config.tradeType,subTradeType:config.subTradeType,prices:ticks})
-      const signal = {symbol,tradeType:config.tradeType,subTradeType:config.subTradeType,option:selectedOption,predictedDigit:target,barrier,duration:timing.duration,timeframeUnit:timing.timeframeUnit,timeframeMode:'Auto',createdAt:Date.now(),expiryEpoch:timing.expiryEpoch,growthRate:0.01,multiplier:100,takeProfit:1,contractStopLoss:1}
+      const signal = {symbol,tradeType:config.tradeType,subTradeType:config.subTradeType,option:selectedOption,predictedDigit:target,barrier,duration:timing.duration,timeframeUnit:timing.timeframeUnit,timeframeMode:'Auto',createdAt:Date.now(),expiryEpoch:timing.expiryEpoch,growthRate:0.01,multiplier:100,takeProfit:Math.max(0.01,(parseFloat(config.targetProfit)||0)-sessionRef.current.pl),contractStopLoss:Math.max(0.01,(parseFloat(config.stopLoss)||0)+sessionRef.current.pl)}
       const accountRisk = evaluateAccountRisk({ balance: accountBalanceRef.current, sessionPL: sessionRef.current.pl, targetProfit: config.targetProfit, stopLoss: config.stopLoss, nextStake: sessionRef.current.stake })
       if (!accountRisk.allowEntry) {
         if (accountRisk.balanceUnavailable) {
