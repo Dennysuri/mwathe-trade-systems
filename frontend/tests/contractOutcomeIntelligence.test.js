@@ -86,6 +86,17 @@ test('current proposal break-even is included in the calibration gate', () => {
   assert.equal(poorQuote.currentBreakEvenRate,0.25);
 });
 
+test('invalid current quotes cannot inherit a previously calibrated profile', () => {
+  resetStorage();
+  for(let i=0;i<200;i++){
+    recordContractOutcome(signal,{profit:1,stake:1,contractId:`invalid-quote-${i}`,
+      accountType:'demo',quote});
+  }
+  const result=getForwardContractCalibration(signal,'USD',{ask_price:2,payout:1});
+  assert.equal(result.currentQuoteValid,false);
+  assert.equal(result.calibrated,false);
+});
+
 test('Digit calibration does not fragment when session target and stop balances change', () => {
   resetStorage();
   const first={symbol:'R_50',tradeType:'Digits',subTradeType:'Even/Odd',option:'Even',
