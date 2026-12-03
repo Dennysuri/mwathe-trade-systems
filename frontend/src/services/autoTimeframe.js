@@ -22,7 +22,7 @@ export function resolveAutoContractTiming({ tradeType, subTradeType, prices = []
   const baseline = values.slice(-100, -20);
   const recentVolatility = meanAbsMove(recent);
   const baselineVolatility = meanAbsMove(baseline);
-  const ratio = baselineVolatility > 0 ? recentVolatility / baselineVolatility : 1;
+  const ratio = baselineVolatility > 0 ? recentVolatility / baselineVolatility : (recentVolatility > 0 ? 1 : 0.5);
 
   let timeframeUnit = 'Ticks';
   let min = 1;
@@ -36,14 +36,16 @@ export function resolveAutoContractTiming({ tradeType, subTradeType, prices = []
     if (ratio >= 1.2) { timeframeUnit = 'Minutes'; min = 1; max = 59; }
     else if (ratio >= 0.8) { timeframeUnit = 'Hours'; min = 1; max = 23; }
     else { timeframeUnit = 'Days'; min = 1; max = 30; }
-  } else if (tradeType === 'Ups & Downs' || tradeType === 'Touch & No Touch') {
+  } else if (tradeType === 'Ups & Downs') {
     if (ratio >= 1.5) { timeframeUnit = 'Ticks'; min = 5; max = 10; }
     else if (ratio >= 1.1) { timeframeUnit = 'Seconds'; min = 15; max = 59; }
     else if (ratio >= 0.7) { timeframeUnit = 'Minutes'; min = 1; max = 59; }
     else { timeframeUnit = 'Hours'; min = 1; max = 23; }
+  } else if (tradeType === 'Touch & No Touch') {
+    if (ratio >= 1.0) { timeframeUnit = 'Ticks'; min = 1; max = 10; }
+    else { timeframeUnit = 'Minutes'; min = 1; max = 59; }
   } else if (tradeType === 'Turbos') {
-    if (ratio >= 1.5) { timeframeUnit = 'Ticks'; min = 5; max = 10; }
-    else if (ratio >= 1.0) { timeframeUnit = 'Seconds'; min = 15; max = 59; }
+    if (ratio >= 1.0) { timeframeUnit = 'Ticks'; min = 1; max = 10; }
     else { timeframeUnit = 'Minutes'; min = 1; max = 59; }
   }
 
