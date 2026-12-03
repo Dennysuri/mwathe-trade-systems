@@ -36,9 +36,11 @@ export function buildProposal(signal, stake, currency='USD') {
   if (intent.barrier==='') throw new Error('This contract requires an explicit barrier; no trade was sent.');
   if (signal.tradeType==='Accumulators') {
     request.duration=Number(signal.duration || 10); request.duration_unit='t';
-    request.limit_order={take_profit:Number(signal.takeProfit || 0.5),stop_loss:Number(signal.contractStopLoss || 0.5)};
+    const takeProfit=Number(signal.takeProfit), stopLoss=Number(signal.contractStopLoss);
+    if (takeProfit > 0 && stopLoss > 0) request.limit_order={take_profit:takeProfit,stop_loss:stopLoss};
   } else if (signal.tradeType==='Multipliers') {
-    request.limit_order={take_profit:Number(signal.takeProfit || 1),stop_loss:Number(signal.contractStopLoss || 1)};
+    const takeProfit=Number(signal.takeProfit), stopLoss=Number(signal.contractStopLoss);
+    if (takeProfit > 0 && stopLoss > 0) request.limit_order={take_profit:takeProfit,stop_loss:stopLoss};
   } else if (signal.tradeType==='Vanillas') {
     const expiry=Number(signal.expiryEpoch);
     if (!Number.isFinite(expiry) || expiry<=Math.floor(Date.now()/1000)) throw new Error('Vanilla signal has no valid future expiry.');

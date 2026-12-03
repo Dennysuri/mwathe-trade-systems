@@ -3,6 +3,8 @@ import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, Act
 import { buildProposal, isFreshSignal, boundedNextStake, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
+import { evaluateAutoExit } from '../services/autoExitManager'
+import { resolveAutoContractTiming } from '../services/autoTimeframe'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -71,7 +73,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const [subTradeType, setSubTradeType] = useState('Over/Under')
   const [option, setOption] = useState('Over')
   const [predictedDigit, setPredictedDigit] = useState('3')
-  const [timeframeUnit, setTimeframeUnit] = useState('Ticks')
+  const [timeframeUnit, setTimeframeUnit] = useState('Auto')
   const [durationValue, setDurationValue] = useState(1)
   const [stake, setStake] = useState('1.00')
   const [targetProfit, setTargetProfit] = useState('50.00')
@@ -80,6 +82,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const [minConfidence, setMinConfidence] = useState('70')
   
   const [isRunning, setIsRunning] = useState(false)
+  const [activeContractId, setActiveContractId] = useState(null)
   const [validationError, setValidationError] = useState('')
   const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:denny-bots-logs:v1') || 'null') || ['System initialized.'] } catch { return ['System initialized.'] } })
   const [currentPL, setCurrentPL] = useState(0.00)
@@ -116,7 +119,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
-  useEffect(() => { const rules = TIMEFRAME_RULES[tradeType]; setTimeframeUnit(rules.defaultUnit); setDurationValue(rules.min) }, [tradeType])
+  useEffect(() => { setTimeframeUnit('Auto'); setDurationValue(1) }, [tradeType])
   useEffect(() => { if (!isRunning) { const s = parseFloat(stake) || 1.00; setCurrentStake(s); currentStakeRef.current = s } }, [stake, isRunning])
 
   useEffect(() => {
@@ -179,16 +182,36 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
     return new Promise((resolve) => {
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return resolve(null)
       let sub_id = null
+      let sellRequested = false
+      let exitNotice = ''
+      setActiveContractId(contract_id)
       const onMessage = (event) => {
         try {
           const msg = JSON.parse(event.data)
           if (msg.msg_type === 'proposal_open_contract' && msg.proposal_open_contract?.contract_id === contract_id) {
             if (msg.subscription?.id) sub_id = msg.subscription.id
-            if (msg.proposal_open_contract.is_sold) {
+            const contract = msg.proposal_open_contract
+            if (contract.is_sold || contract.is_expired) {
               wsRef.current.removeEventListener('message', onMessage)
               if (sub_id) wsRef.current.send(JSON.stringify({ forget: sub_id, req_id: reqIdRef.current++ }))
-              resolve(msg.proposal_open_contract)
-            } else setCurrentPL(parseFloat(msg.proposal_open_contract.profit || 0))
+              setActiveContractId(null)
+              resolve(contract)
+            } else {
+              const exit = evaluateAutoExit({ contract, sessionPL: sessionPLRef.current, targetProfit, stopLoss })
+              setCurrentPL(exit.projectedPL ?? parseFloat(contract.profit || 0))
+              if ((exit.action === 'sell' || exit.action === 'settle') && !exitNotice) {
+                exitNotice = exit.reason
+                isRunningRef.current = false
+                setIsRunning(false)
+                addLog(exit.action === 'sell'
+                  ? `AUTO exit: configured ${exit.reason} reached; closing contract ${contract_id}.`
+                  : `AUTO exit: configured ${exit.reason} reached; this contract must settle under Deriv rules.`)
+              }
+              if (exit.action === 'sell' && !sellRequested) {
+                sellRequested = true
+                wsRef.current.send(JSON.stringify({ ...exit.request, req_id: reqIdRef.current++ }))
+              }
+            }
           }
         } catch (e) {}
       }
@@ -298,7 +321,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         } else {
           const symbol = SYMBOL_MAP[selectedMarket]
           const tradeStake = roundStake(currentStakeRef.current)
-          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(['Touch & No Touch'].includes(tradeType)||subTradeType==='Higher/Lower')?(down?'-':'+')+distance.toFixed(4):''; const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,duration:durationValue,timeframeUnit,createdAt:Date.now(),expiryEpoch:timeframeUnit==='Ticks'?undefined:Math.floor(Date.now()/1000)+Math.max(60,durationValue*60)}
+          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(['Touch & No Touch'].includes(tradeType)||subTradeType==='Higher/Lower')?(down?'-':'+')+distance.toFixed(4):''; const timing = resolveAutoContractTiming({tradeType,subTradeType,prices:recentTicks}); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,duration:timing.duration,timeframeUnit:timing.timeframeUnit,timeframeMode:'Auto',createdAt:Date.now(),expiryEpoch:timing.expiryEpoch}
           executionSignal = signal
           proposalReq = buildProposal(signal, tradeStake, currency)
         }
@@ -392,7 +415,17 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   }
 
   const stopBot = () => { isRunningRef.current = false; setIsRunning(false); addLog(`⏹️ Stopped new entries; any open contract remains monitored until settlement.`) }
-  const resetBot = () => { if (isRunningRef.current) return; setLogs([]); try { localStorage.removeItem('mwathe:denny-bots-logs:v1') } catch {}; shouldAutoScrollRef.current=true; setValidationError('') }
+  const resetBot = () => {
+    if (isRunningRef.current || activeContractId !== null) return
+    sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0; consecutiveLossesRef.current = 0
+    const base = parseFloat(stake) || 1
+    currentStakeRef.current = base
+    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(base); setConfidenceScore(0)
+    setLogs([])
+    try { localStorage.removeItem('mwathe:denny-bots-logs:v1') } catch {}
+    shouldAutoScrollRef.current=true
+    setValidationError('')
+  }
   useEffect(() => {
     if (!connectedMode) return
     if (analysisRunning && !isRunningRef.current) startBot()
@@ -415,7 +448,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         <div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Type</label><select value={tradeType} onChange={e => setTradeType(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white">{TRADE_TYPES.map(t => <option key={t} className="text-white">{t}</option>)}</select></div>{SUB_TRADE_TYPES[tradeType]?.length > 0 && <div><label className="text-[10px] text-gray-400 uppercase font-bold">Sub Type</label><select value={subTradeType} onChange={e => setSubTradeType(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white">{SUB_TRADE_TYPES[tradeType].map(t => <option key={t} className="text-white">{t}</option>)}</select></div>}</div>
         {subTradeType && OPTIONS[subTradeType] && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold mb-1 block">Option</label><div className="grid grid-cols-3 gap-1">{OPTIONS[subTradeType].map(opt => <button key={opt} onClick={() => setOption(opt)} disabled={isRunning || connectedMode} className={`py-1.5 rounded text-xs font-bold border ${option === opt ? 'bg-green-500/20 border-green-500 text-green-400' : 'bg-black border-gray-700 text-gray-400'}`}>{opt}</button>)}</div></div>}
         {tradeType === 'Digits' && subTradeType === 'Over/Under' && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold">Digit (0-9)</label><input type="number" min="0" max="9" value={predictedDigit} onChange={e => setPredictedDigit(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>}
-        <div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Time</label>{rules.fixed ? <input type="text" value={rules.label} disabled className="w-full bg-black/50 border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-gray-500" /> : <select value={timeframeUnit} onChange={e => { setTimeframeUnit(e.target.value); setDurationValue(rules.minMap?.[e.target.value] ?? rules.min) }} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white">{rules.units.map(u => <option key={u} className="text-white">{u}</option>)}</select>}</div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Duration</label><input type="number" min={rules.minMap?.[timeframeUnit] ?? rules.min ?? 1} max={rules.maxMap?.[timeframeUnit] ?? rules.max} value={durationValue} onChange={e => setDurationValue(parseInt(e.target.value) || 0)} onBlur={() => setDurationValue(Math.max(rules.minMap?.[timeframeUnit] ?? rules.min ?? 1, Math.min(rules.maxMap?.[timeframeUnit] ?? Infinity, Number(durationValue) || 0)))} disabled={isRunning || connectedMode || rules.fixed} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div></div>
         </>}
         <div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Stake</label><input type="number" step="0.01" value={stake} onChange={e => setStake(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Martingale</label><input type="number" step="0.1" value={martingaleFactor} onChange={e => setMartingaleFactor(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div></div>
         {!connectedMode && (<div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Min Confidence %</label><input type="number" min="50" max="95" value={minConfidence} onChange={e => setMinConfidence(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Current Setup Score</label><div className={`w-full border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 font-bold ${confidenceScore >= 70 ? 'text-green-400' : confidenceScore >= 50 ? 'text-orange-400' : 'text-red-400'}`}>{confidenceScore.toFixed(0)}%</div></div></div>)}
@@ -424,7 +456,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
       <div className="bg-gray-900 rounded-lg p-2 border border-green-500/30 mb-2 flex-shrink-0"><h3 className="text-white font-bold text-xs mb-1 flex items-center gap-1"><TrendingUp size={12} className="text-green-500" /> Performance</h3><div className="grid grid-cols-4 gap-1 text-center"><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">P/L</p><p className={`font-bold text-xs ${currentPL >= 0 ? 'text-green-500' : 'text-red-500'}`}>{currentPL >= 0 ? '+' : ''}{currentPL.toFixed(2)}</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Win Rate</p><p className="text-sky-400 font-bold text-xs">{winRate}%</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Trades</p><p className="text-white font-bold text-xs">{totalTrades}</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Next</p><p className="text-orange-400 font-bold text-xs">{currentStake.toFixed(2)}</p></div></div></div>
       <div className="grid grid-cols-3 gap-2 flex-shrink-0 mb-2">
         {!connectedMode && <><button onClick={startBot} disabled={isRunning} className="py-2 rounded-lg font-bold text-xs bg-green-500 text-black"><Play size={14}/> Run</button><button onClick={stopBot} disabled={!isRunning} className="py-2 rounded-lg font-bold text-xs bg-red-500 text-white"><Square size={14}/> Stop</button></>}
-        <button onClick={resetBot} disabled={isRunning} className={`py-2 rounded-lg font-bold text-xs ${isRunning?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14}/> Reset</button>
+        <button onClick={resetBot} disabled={isRunning || activeContractId !== null} className={`py-2 rounded-lg font-bold text-xs ${isRunning || activeContractId !== null?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14}/> Reset</button>
       </div>
       <div className="bg-black rounded-lg border border-gray-800 overflow-hidden flex-1 min-h-0 flex flex-col">
         <div className="bg-gray-900 px-2 py-1 flex items-center justify-between gap-2 border-b border-gray-800 flex-shrink-0"><div className="flex items-center gap-1"><Terminal size={10} className="text-green-500" /><span className="text-[10px] text-gray-400 font-bold">ANALYSIS LOG</span></div><button type="button" onClick={async()=>{const copied=await copyLogFeed(logs);addLog(copied?"📋 Complete log feed copied to clipboard.":"⚠️ Clipboard unavailable; try long-pressing a log entry.")}} className="text-[10px] font-semibold text-sky-300 px-2 py-1 rounded border border-gray-700 active:bg-gray-700">Copy all</button></div>

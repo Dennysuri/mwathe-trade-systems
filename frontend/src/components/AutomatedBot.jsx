@@ -9,6 +9,7 @@ import { getForwardContractCalibration, recordContractOutcome } from '../service
 import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
+import { evaluateAutoExit } from '../services/autoExitManager'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -36,7 +37,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const [subTradeType, setSubTradeType] = useState('Over/Under')
   const [option, setOption] = useState('Over')
   const [predictedDigit, setPredictedDigit] = useState('3')
-  const [timeframeUnit, setTimeframeUnit] = useState('Ticks')
+  const [timeframeUnit, setTimeframeUnit] = useState('Auto')
   const [durationValue, setDurationValue] = useState(1)
   const [stake, setStake] = useState('1.00')
   const [targetProfit, setTargetProfit] = useState('50.00')
@@ -44,6 +45,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const [martingaleFactor, setMartingaleFactor] = useState('1.5')
   
   const [isRunning, setIsRunning] = useState(false)
+  const [hasUnsettledContract, setHasUnsettledContract] = useState(false)
   const [validationError, setValidationError] = useState('')
   const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:automated-bot-logs:v1') || 'null') || ['System initialized.'] } catch { return ['System initialized.'] } })
   const [currentPL, setCurrentPL] = useState(0.00)
@@ -80,14 +82,14 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const historyLoadInFlightRef = useRef(false)
   const activeContractMonitorRef = useRef(null)
   const researchConfigRef = useRef({})
-  researchConfigRef.current = { tradeType, subTradeType, option, predictedDigit: Number(predictedDigit), duration: durationValue, timeframeUnit }
+  researchConfigRef.current = { tradeType, subTradeType, option, predictedDigit: Number(predictedDigit), duration: durationValue, timeframeUnit: 'Auto', timeframeMode: 'Auto' }
 
   const addLog = (msg) => setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-250))
   useEffect(() => { try { localStorage.setItem('mwathe:automated-bot-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
-  useEffect(() => { const rules = TIMEFRAME_RULES[tradeType]; setTimeframeUnit(rules.defaultUnit); setDurationValue(rules.min) }, [tradeType])
+  useEffect(() => { setTimeframeUnit('Auto'); setDurationValue(1) }, [tradeType])
   useEffect(() => { if (!isRunning) { const s = parseFloat(stake) || 1.00; setCurrentStake(s); currentStakeRef.current = s } }, [stake, isRunning])
 
   useEffect(() => {
@@ -300,7 +302,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const monitorContract = (contract_id) => {
     return new Promise((resolve) => {
       const monitor = {
-        contractId: contract_id, socket: null, handler: null, subscriptionId: null, settled: false,
+        contractId: contract_id, socket: null, handler: null, subscriptionId: null, settled: false, sellRequested: false, exitNotice: '',
         attach: (socket) => {
           if (monitor.settled || !socket || socket.readyState !== WebSocket.OPEN) return
           if (monitor.socket && monitor.handler) monitor.socket.removeEventListener('message', monitor.handler)
@@ -312,19 +314,38 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
                   || msg.proposal_open_contract?.contract_id !== contract_id) return
               if (msg.subscription?.id) monitor.subscriptionId = msg.subscription.id
               const contract = msg.proposal_open_contract
-              if (contract.is_sold) {
+              if (contract.is_sold || contract.is_expired) {
                 monitor.settled = true
                 socket.removeEventListener('message', monitor.handler)
                 if (monitor.subscriptionId && socket.readyState === WebSocket.OPEN) {
                   socket.send(JSON.stringify({ forget: monitor.subscriptionId, req_id: reqIdRef.current++ }))
                 }
                 if (activeContractMonitorRef.current === monitor) activeContractMonitorRef.current = null
+                setHasUnsettledContract(false)
                 if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
                   wsRef.current.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
                 }
                 resolve(contract)
               } else {
-                setCurrentPL(sessionPLRef.current + parseFloat(contract.profit || 0))
+                const exit = evaluateAutoExit({
+                  contract,
+                  sessionPL: sessionPLRef.current,
+                  targetProfit: targetProfit,
+                  stopLoss: stopLoss
+                })
+                setCurrentPL(exit.projectedPL ?? sessionPLRef.current + parseFloat(contract.profit || 0))
+                if ((exit.action === 'sell' || exit.action === 'settle') && !monitor.exitNotice) {
+                  monitor.exitNotice = exit.reason
+                  isRunningRef.current = false
+                  setIsRunning(false)
+                  addLog(exit.action === 'sell'
+                    ? `AUTO exit: configured ${exit.reason} reached; closing contract ${contract_id}.`
+                    : `AUTO exit: configured ${exit.reason} reached; this contract cannot be sold early, so it will settle under Deriv rules.`)
+                }
+                if (exit.action === 'sell' && !monitor.sellRequested) {
+                  monitor.sellRequested = true
+                  socket.send(JSON.stringify({ ...exit.request, req_id: reqIdRef.current++ }))
+                }
               }
             } catch (e) {}
           }
@@ -333,6 +354,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         }
       }
       activeContractMonitorRef.current = monitor
+      setHasUnsettledContract(true)
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) monitor.attach(wsRef.current)
     })
   }
@@ -350,8 +372,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
       onMarketDiagnostics: setResearchDiagnostics,
       onResearchCycle: setResearchCycle
     })
-    // Research all supported profiles, but only the exact user-selected profile
-    // is eligible to enter the bot's existing validation/execution path.
+    // AUTO compares every available duration profile for the selected contract family.
+    // The best qualified timeframe is chosen internally; no duration is user-selected.
     const now = Date.now()
     const freshMarketCount = markets.filter(m => m.lastLiveAt && now - m.lastLiveAt >= 0 && now - m.lastLiveAt <= 5000 && Number(m.liveTicks) >= 1 && (m.livePrices || []).length >= 1).length
     setResearchMarketCount(freshMarketCount)
@@ -359,8 +381,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     const eligible = universe.filter(item => {
       return item.profile.tradeType === selectedConfig.tradeType
       && item.profile.subTradeType === (selectedConfig.subTradeType || '')
-      && item.profile.timeframeUnit === selectedConfig.timeframeUnit
-      && Number(item.profile.duration) === Number(selectedConfig.duration)
       && item.qualified === true
 
     })
@@ -442,7 +462,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         const signal = {
           ...currentTarget.signal,
           setupScore: currentTarget.score,
-          growthRate: 0.01, multiplier: 100, takeProfit: 1, contractStopLoss: 1
+          growthRate: 0.01, multiplier: 100, takeProfit: Math.max(0.01, (parseFloat(targetProfit) || 0) - sessionPLRef.current), contractStopLoss: Math.max(0.01, (parseFloat(stopLoss) || 0) + sessionPLRef.current)
         }
         // Loss history is tracked for diagnostics, but setup score is not a
         // calibrated probability and must not impose arbitrary entry delays.
@@ -591,7 +611,22 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   }
 
   const stopBot = () => { isRunningRef.current = false; setIsRunning(false); addLog('New entries stopped; live research continues.') }
-  const resetBot = () => { if (isRunningRef.current) return; setLogs([]); try { localStorage.removeItem('mwathe:automated-bot-logs:v1') } catch {}; shouldAutoScrollRef.current = true; setValidationError('') }
+  const resetBot = () => {
+    if (isRunningRef.current || activeContractMonitorRef.current || hasUnsettledContract) return
+    sessionPLRef.current = 0
+    totalTradesRef.current = 0
+    winsRef.current = 0
+    lossesRef.current = 0
+    consecutiveLossesRef.current = 0
+    const base = parseFloat(stake) || 1
+    currentStakeRef.current = base
+    recoveryLedgerRef.current = createRecoveryLedger(base)
+    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(base)
+    setLogs([])
+    try { localStorage.removeItem('mwathe:automated-bot-logs:v1') } catch {}
+    shouldAutoScrollRef.current = true
+    setValidationError('')
+  }
   const rules = TIMEFRAME_RULES[tradeType]; const winRate = totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : '0.0'
 
   return (
@@ -610,10 +645,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         {subTradeType && OPTIONS[subTradeType] && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold mb-1 block">Option</label><div className="grid grid-cols-3 gap-1">{OPTIONS[subTradeType].map(opt => <button key={opt} onClick={() => setOption(opt)} disabled={isRunning} className={`py-1.5 rounded text-xs font-bold border ${option === opt ? 'bg-green-500/20 border-green-500 text-green-400' : 'bg-black border-gray-700 text-gray-400'}`}>{opt}</button>)}</div></div>}
         {(tradeType === 'Digits' && subTradeType === 'Over/Under') && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold">Barrier/Digit</label><input type="number" min="0" max="9" value={predictedDigit} onChange={e => setPredictedDigit(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>}
         {tradeType === 'Touch & No Touch' && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold">Barrier</label><input type="number" value={predictedDigit} onChange={e => setPredictedDigit(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>}
-        <div className="grid grid-cols-2 gap-2 mb-2">
-          <div><label className="text-[10px] text-gray-400 uppercase font-bold">Time</label>{rules.fixed ? <input type="text" value={rules.defaultUnit} disabled className="w-full bg-black/50 border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-gray-500" /> : <select value={timeframeUnit} onChange={e => { setTimeframeUnit(e.target.value); setDurationValue(rules.minMap?.[e.target.value] ?? rules.min) }} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white">{rules.units.map(u => <option key={u} className="text-white">{u}</option>)}</select>}</div>
-          <div><label className="text-[10px] text-gray-400 uppercase font-bold">Duration</label><input type="number" min={rules.minMap?.[timeframeUnit] ?? rules.min ?? 1} max={rules.maxMap?.[timeframeUnit] ?? rules.max} value={durationValue} onChange={e => setDurationValue(parseInt(e.target.value) || 0)} onBlur={() => setDurationValue(Math.max(rules.minMap?.[timeframeUnit] ?? rules.min ?? 1, Math.min(rules.maxMap?.[timeframeUnit] ?? Infinity, Number(durationValue) || 0)))} disabled={isRunning || rules.fixed} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>
-        </div>
         <div className="grid grid-cols-2 gap-2 mb-2">
           <div><label className="text-[10px] text-gray-400 uppercase font-bold">Stake</label><input type="number" step="0.01" value={stake} onChange={e => setStake(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>
           <div><label className="text-[10px] text-gray-400 uppercase font-bold">Martingale</label><input type="number" min="1" max="3" step="0.1" value={martingaleFactor} onChange={e => setMartingaleFactor(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>
@@ -656,7 +687,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
       <div className="grid grid-cols-3 gap-2 flex-shrink-0 mb-2">
         <button onClick={startBot} disabled={isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning ? 'bg-gray-800 text-gray-500' : 'bg-green-500 text-black'}`}><Play size={14} /> Run</button>
         <button onClick={stopBot} disabled={!isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${!isRunning ? 'bg-gray-800 text-gray-500' : 'bg-red-500 text-white'}`}><Square size={14} /> Stop</button>
-        <button onClick={resetBot} disabled={isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14} /> Reset</button>
+        <button onClick={resetBot} disabled={isRunning || hasUnsettledContract} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14} /> Reset</button>
       </div>
       <div className="bg-black rounded-lg border border-gray-800 overflow-hidden flex-1 min-h-0 flex flex-col">
         <div className="bg-gray-900 px-2 py-1 flex items-center justify-between gap-2 border-b border-gray-800 flex-shrink-0"><div className="flex items-center gap-1"><Terminal size={10} className="text-green-500" /><span className="text-[10px] text-gray-400 font-bold">EXECUTION LOG</span></div><button type="button" onClick={async()=>{const copied=await copyLogFeed(logs);addLog(copied?"📋 Complete log feed copied to clipboard.":"⚠️ Clipboard unavailable; try long-pressing a log entry.")}} className="text-[10px] font-semibold text-sky-300 px-2 py-1 rounded border border-gray-700 active:bg-gray-700">Copy all</button></div>
