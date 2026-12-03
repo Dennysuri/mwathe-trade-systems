@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateStrategyEnsemble, evaluateExpectedValue, validateEntryWindow } from '../src/services/strategyIntelligence.js';
 import { boundedNextStake } from '../src/services/tradingCore.js';
-import { contractProfile, getContractPerformance } from '../src/services/contractOutcomeIntelligence.js';
+import { contractProfile, getContractPerformance, getForwardContractCalibration } from '../src/services/contractOutcomeIntelligence.js';
+import { getContractDifficulty } from '../src/services/adaptiveTradingIntelligence.js';
 
 test('digit ensemble waits for sufficient observations', async () => {
   const result = await evaluateStrategyEnsemble(Array.from({length:120},(_,i)=>100.01+i/100), {tradeType:'Digits',subTradeType:'Matches/Differs',option:'Both',predictedDigit:3});
@@ -44,14 +45,36 @@ test('Thamira ranks a candidate without presenting its score as probability or a
   }
 });
 
-test('moderate live-ranked setups reach execution qualification without treating score as probability', async () => {
+test('uniform digit observations do not become an executable candidate without a conservative edge', async () => {
   const prices = Array.from({length:300},(_,i)=>100+(i%10)/100);
   const result = await evaluateStrategyEnsemble(prices,{tradeType:'Digits',subTradeType:'Even/Odd',option:'Both',predictedDigit:5});
   assert.equal(result.ready,true);
   assert.ok(result.watchCandidate);
-  assert.ok(result.candidate, 'relative ranking baseline should not be a hard execution blocker');
-  assert.ok(result.candidate.score >= 50);
-  assert.equal(result.tradable,false, 'Deriv quote, calibration and account checks remain downstream');
+  assert.equal(result.candidate,null);
+  assert.equal(result.decision,'MONITOR');
+});
+
+test('a strong exact-profile digit distribution can rank above its theoretical baseline', async () => {
+  const prices = Array.from({length:300},()=>100.09);
+  const result = await evaluateStrategyEnsemble(prices,{tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:1,symbol:'R_100'});
+  assert.equal(result.ready,true);
+  assert.equal(result.candidate?.option,'Over');
+  assert.ok(result.candidate.evidence.conservativeEdge > 0);
+  assert.equal(result.tradable,false, 'A market-data edge is not broker quote or account authorization');
+});
+
+test('digit contract difficulty follows the exact barrier baseline', () => {
+  const over0=getContractDifficulty({tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:0});
+  const over8=getContractDifficulty({tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:8});
+  assert.equal(over0.theoreticalWinChance,0.9);
+  assert.equal(over8.theoreticalWinChance,0.1);
+  assert.ok(over8.difficulty > over0.difficulty);
+});
+
+test('forward calibration identity is isolated by volatility market', () => {
+  const first=getForwardContractCalibration({symbol:'R_10',tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:4,duration:1,timeframeUnit:'Ticks'});
+  const second=getForwardContractCalibration({symbol:'R_100',tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:4,duration:1,timeframeUnit:'Ticks'});
+  assert.notEqual(first.key,second.key);
 });
 
 test('bounded recovery permits a third attempt while enforcing the 3x cap and a five-loss ceiling', () => {
