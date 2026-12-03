@@ -146,6 +146,8 @@ export function getForwardContractCalibration(signal = {}, currency = 'USD', cur
   const payout = Number(currentQuote?.payout);
   const currentBreakEvenRate = Number.isFinite(askPrice) && Number.isFinite(payout)
     && askPrice > 0 && payout > askPrice ? askPrice / payout : null;
+  const currentQuoteProvided = currentQuote !== null && currentQuote !== undefined;
+  const currentQuoteValid = !currentQuoteProvided || currentBreakEvenRate !== null;
   const breakEvenValues = [historicalBreakEven, currentBreakEvenRate].filter(Number.isFinite);
   const maxBreakEvenRate = breakEvenValues.length ? Math.max(...breakEvenValues) : null;
   const baseline = theoreticalBaseline(signal);
@@ -154,7 +156,7 @@ export function getForwardContractCalibration(signal = {}, currency = 'USD', cur
   // the actual quote break-even rate with conservative statistical evidence.
   const targetWinRate = baseline === null ? TARGET_WIN_RATE
     : Math.min(0.99, baseline + Math.max(0.02, (1 - baseline) * 0.1));
-  const calibrated = trades >= MIN_FORWARD_TRADES && winRate >= targetWinRate
+  const calibrated = currentQuoteValid && trades >= MIN_FORWARD_TRADES && winRate >= targetWinRate
     && recentTrades >= 50 && recentWinRate >= targetWinRate
     && lowerBound !== null && recentLowerBound !== null && maxBreakEvenRate !== null
     && lowerBound > maxBreakEvenRate + SAFETY_MARGIN
@@ -162,7 +164,7 @@ export function getForwardContractCalibration(signal = {}, currency = 'USD', cur
   return {
     key, trades, wins, losses: trades - wins, winRate,
     recentTrades, recentWins, recentWinRate, lowerBound, recentLowerBound,
-    theoreticalBaseline: baseline, maxBreakEvenRate, currentBreakEvenRate,
+    theoreticalBaseline: baseline, maxBreakEvenRate, currentBreakEvenRate, currentQuoteValid,
     minTrades: MIN_FORWARD_TRADES, targetWinRate,
     safetyMargin: SAFETY_MARGIN, calibrated
   };
