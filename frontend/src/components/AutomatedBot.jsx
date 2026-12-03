@@ -45,6 +45,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const [martingaleFactor, setMartingaleFactor] = useState('1.5')
   
   const [isRunning, setIsRunning] = useState(false)
+  const [hasUnsettledContract, setHasUnsettledContract] = useState(false)
   const [validationError, setValidationError] = useState('')
   const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:automated-bot-logs:v1') || 'null') || ['System initialized.'] } catch { return ['System initialized.'] } })
   const [currentPL, setCurrentPL] = useState(0.00)
@@ -320,6 +321,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
                   socket.send(JSON.stringify({ forget: monitor.subscriptionId, req_id: reqIdRef.current++ }))
                 }
                 if (activeContractMonitorRef.current === monitor) activeContractMonitorRef.current = null
+                setHasUnsettledContract(false)
                 if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
                   wsRef.current.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
                 }
@@ -352,6 +354,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         }
       }
       activeContractMonitorRef.current = monitor
+      setHasUnsettledContract(true)
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) monitor.attach(wsRef.current)
     })
   }
@@ -609,7 +612,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
 
   const stopBot = () => { isRunningRef.current = false; setIsRunning(false); addLog('New entries stopped; live research continues.') }
   const resetBot = () => {
-    if (isRunningRef.current || activeContractMonitorRef.current) return
+    if (isRunningRef.current || activeContractMonitorRef.current || hasUnsettledContract) return
     sessionPLRef.current = 0
     totalTradesRef.current = 0
     winsRef.current = 0
@@ -684,7 +687,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
       <div className="grid grid-cols-3 gap-2 flex-shrink-0 mb-2">
         <button onClick={startBot} disabled={isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning ? 'bg-gray-800 text-gray-500' : 'bg-green-500 text-black'}`}><Play size={14} /> Run</button>
         <button onClick={stopBot} disabled={!isRunning} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${!isRunning ? 'bg-gray-800 text-gray-500' : 'bg-red-500 text-white'}`}><Square size={14} /> Stop</button>
-        <button onClick={resetBot} disabled={isRunning || Boolean(activeContractMonitorRef.current)} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14} /> Reset</button>
+        <button onClick={resetBot} disabled={isRunning || hasUnsettledContract} className={`py-2 rounded-lg font-bold flex items-center justify-center gap-1 text-xs ${isRunning?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14} /> Reset</button>
       </div>
       <div className="bg-black rounded-lg border border-gray-800 overflow-hidden flex-1 min-h-0 flex flex-col">
         <div className="bg-gray-900 px-2 py-1 flex items-center justify-between gap-2 border-b border-gray-800 flex-shrink-0"><div className="flex items-center gap-1"><Terminal size={10} className="text-green-500" /><span className="text-[10px] text-gray-400 font-bold">EXECUTION LOG</span></div><button type="button" onClick={async()=>{const copied=await copyLogFeed(logs);addLog(copied?"📋 Complete log feed copied to clipboard.":"⚠️ Clipboard unavailable; try long-pressing a log entry.")}} className="text-[10px] font-semibold text-sky-300 px-2 py-1 rounded border border-gray-700 active:bg-gray-700">Copy all</button></div>
