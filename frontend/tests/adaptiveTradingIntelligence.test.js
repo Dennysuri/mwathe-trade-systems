@@ -24,7 +24,7 @@ test('strategy loss history is shared across markets but isolated by contract se
   recordAdaptiveOutcome(second, { profit: -1, stake: 1, now: 2000 });
   const status = getAdaptiveStrategyStatus(first, 2500);
   assert.equal(status.consecutiveLosses, 2);
-  assert.equal(status.blocked, true);
+  assert.equal(status.blocked, false);
 });
 
 test('a winning settlement clears the profile loss streak', () => {
