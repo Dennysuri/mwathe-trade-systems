@@ -3,6 +3,7 @@ import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, Act
 import { buildProposal, isFreshSignal, boundedNextStake, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
+import { evaluateAutoExit } from '../services/autoExitManager'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -80,6 +81,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const [minConfidence, setMinConfidence] = useState('70')
   
   const [isRunning, setIsRunning] = useState(false)
+  const [activeContractId, setActiveContractId] = useState(null)
   const [validationError, setValidationError] = useState('')
   const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:denny-bots-logs:v1') || 'null') || ['System initialized.'] } catch { return ['System initialized.'] } })
   const [currentPL, setCurrentPL] = useState(0.00)
@@ -179,16 +181,36 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
     return new Promise((resolve) => {
       if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return resolve(null)
       let sub_id = null
+      let sellRequested = false
+      let exitNotice = ''
+      setActiveContractId(contract_id)
       const onMessage = (event) => {
         try {
           const msg = JSON.parse(event.data)
           if (msg.msg_type === 'proposal_open_contract' && msg.proposal_open_contract?.contract_id === contract_id) {
             if (msg.subscription?.id) sub_id = msg.subscription.id
-            if (msg.proposal_open_contract.is_sold) {
+            const contract = msg.proposal_open_contract
+            if (contract.is_sold || contract.is_expired) {
               wsRef.current.removeEventListener('message', onMessage)
               if (sub_id) wsRef.current.send(JSON.stringify({ forget: sub_id, req_id: reqIdRef.current++ }))
-              resolve(msg.proposal_open_contract)
-            } else setCurrentPL(parseFloat(msg.proposal_open_contract.profit || 0))
+              setActiveContractId(null)
+              resolve(contract)
+            } else {
+              const exit = evaluateAutoExit({ contract, sessionPL: sessionPLRef.current, targetProfit, stopLoss })
+              setCurrentPL(exit.projectedPL ?? parseFloat(contract.profit || 0))
+              if ((exit.action === 'sell' || exit.action === 'settle') && !exitNotice) {
+                exitNotice = exit.reason
+                isRunningRef.current = false
+                setIsRunning(false)
+                addLog(exit.action === 'sell'
+                  ? `AUTO exit: configured ${exit.reason} reached; closing contract ${contract_id}.`
+                  : `AUTO exit: configured ${exit.reason} reached; this contract must settle under Deriv rules.`)
+              }
+              if (exit.action === 'sell' && !sellRequested) {
+                sellRequested = true
+                wsRef.current.send(JSON.stringify({ ...exit.request, req_id: reqIdRef.current++ }))
+              }
+            }
           }
         } catch (e) {}
       }
@@ -392,7 +414,17 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   }
 
   const stopBot = () => { isRunningRef.current = false; setIsRunning(false); addLog(`⏹️ Stopped new entries; any open contract remains monitored until settlement.`) }
-  const resetBot = () => { if (isRunningRef.current) return; setLogs([]); try { localStorage.removeItem('mwathe:denny-bots-logs:v1') } catch {}; shouldAutoScrollRef.current=true; setValidationError('') }
+  const resetBot = () => {
+    if (isRunningRef.current || activeContractId !== null) return
+    sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0; consecutiveLossesRef.current = 0
+    const base = parseFloat(stake) || 1
+    currentStakeRef.current = base
+    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(base); setConfidenceScore(0)
+    setLogs([])
+    try { localStorage.removeItem('mwathe:denny-bots-logs:v1') } catch {}
+    shouldAutoScrollRef.current=true
+    setValidationError('')
+  }
   useEffect(() => {
     if (!connectedMode) return
     if (analysisRunning && !isRunningRef.current) startBot()
