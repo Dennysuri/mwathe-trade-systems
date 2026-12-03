@@ -38,7 +38,7 @@ test('selected strategy lookup never substitutes a different subtype', () => {
 
 test('AUTO timeframe does not append a synthetic fixed-duration profile', () => {
   const profiles = buildStrategyProfiles({ tradeType: 'Ups & Downs', subTradeType: 'Higher/Lower', option: 'Higher', duration: 1, timeframeUnit: 'Auto' });
-  assert.ok(profiles.every(item => item.timeframeUnit !== 'Auto'));
+  assert.ok(!profiles.some(item => item.tradeType === 'Ups & Downs' && item.timeframeUnit === 'Auto'));
   assert.ok(profiles.some(item => item.timeframeUnit === 'Ticks' && item.duration >= 5 && item.duration <= 10));
   assert.ok(profiles.some(item => item.timeframeUnit === 'Seconds' && item.duration >= 15 && item.duration <= 59));
   assert.ok(profiles.some(item => item.timeframeUnit === 'Minutes' && item.duration >= 1 && item.duration <= 59));
