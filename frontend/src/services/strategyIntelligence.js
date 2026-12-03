@@ -14,8 +14,12 @@ const variance = xs => {
   return xs.reduce((s, x) => s + (x - m) ** 2, 0) / (xs.length - 1);
 };
 const stdev = xs => Math.sqrt(variance(xs));
-const digitOf = value => {
-  const s = String(value);
+const digitOf = (value, pipSize) => {
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return NaN;
+  const precision = Number(pipSize);
+  const s = Number.isInteger(precision) && precision >= 0 && precision <= 10
+    ? numeric.toFixed(precision) : String(value);
   const decimals = s.includes('.') ? s.split('.')[1] : '';
   return Number((decimals || s).slice(-1));
 };
@@ -32,7 +36,7 @@ const result = (name, family, sampleSize, metrics, notes = []) => ({
 });
 
 function digitStrategies(prices, config) {
-  const digits = prices.map(digitOf).filter(d => Number.isInteger(d) && d >= 0 && d <= 9);
+  const digits = prices.map(value => digitOf(value, config.pipSize)).filter(d => Number.isInteger(d) && d >= 0 && d <= 9);
   const target = Number(config.predictedDigit);
   const sub = config.subTradeType;
   const opts = sub === 'Over/Under' ? ['Over', 'Under']
