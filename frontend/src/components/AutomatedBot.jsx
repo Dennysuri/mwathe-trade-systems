@@ -32,7 +32,7 @@ const OPTIONS = { 'Over/Under': ['Over', 'Under', 'Both'], 'Matches/Differs': ['
 
 const roundStake = (v) => Math.round(v * 100) / 100
 
-export default function AutomatedBot({ token, accountId, accountType = 'real', onBalanceUpdate }) {
+export default function AutomatedBot({ token, accountId, accountType = 'real', balanceReady = false, onBalanceUpdate }) {
   const [tradeType, setTradeType] = useState('Digits')
   const [subTradeType, setSubTradeType] = useState('Over/Under')
   const [option, setOption] = useState('Over')
@@ -96,6 +96,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   useEffect(() => { if (!isRunning) { const s = parseFloat(stake) || 1.00; setCurrentStake(s); currentStakeRef.current = s } }, [stake, isRunning])
 
   useEffect(() => {
+    accountBalanceRef.current = null; setAccountBalance(null); balanceWaitLoggedRef.current = false
     if (!token || !accountId) return
     connectionActiveRef.current = true
     connectionAttemptRef.current = false
@@ -231,7 +232,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     return () => {
       connectionActiveRef.current = false
       connectionAttemptRef.current = false
-      if (wsRef.current) wsRef.current.close()
+      accountBalanceRef.current = null
+      if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() }
       if (pingIntervalRef.current) { clearInterval(pingIntervalRef.current); pingIntervalRef.current = null }
       document.removeEventListener('visibilitychange', handleVisibility)
     }
@@ -603,7 +605,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   }
 
   const startBot = () => {
-    setValidationError(''); if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }
+    setValidationError(''); if (!balanceReady || accountBalanceRef.current === null || !Number.isFinite(accountBalanceRef.current)) { setValidationError('Waiting for the selected account balance to be confirmed.'); return }; if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }
     isRunningRef.current = true; setIsRunning(true); sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0
     currentStakeRef.current = parseFloat(stake); recoveryLedgerRef.current = createRecoveryLedger(parseFloat(stake) || 1); hasLoggedScanningRef.current = false; reconnectAttemptsRef.current = 0
     consecutiveLossesRef.current = 0
