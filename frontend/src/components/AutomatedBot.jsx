@@ -90,10 +90,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const addLog = (msg) => setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-250))
   useEffect(() => { try { localStorage.setItem('mwathe:automated-bot-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
-  useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType, subTradeType])
+  useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
   useEffect(() => { const rule = getTimeframeRule(tradeType, subTradeType); const unit = rule?.defaultUnit || 'Ticks'; setTimeframeUnit(unit); setDurationValue(rule?.ranges?.[unit]?.[0] || 1) }, [tradeType])
-  useEffect(() => { const rule = TIMEFRAME_RULES[tradeType]; if (rule && !rule.units.includes(timeframeUnit)) { const unit = rule.defaultUnit; setTimeframeUnit(unit); setDurationValue(rule.ranges[unit][0]); return } const range = rule?.ranges?.[timeframeUnit]; if (range) setDurationValue(v => Math.max(range[0], Math.min(range[1], Number(v) || range[0]))) }, [tradeType, timeframeUnit])
+  useEffect(() => { const rule = getTimeframeRule(tradeType, subTradeType); if (rule && !rule.units.includes(timeframeUnit)) { const unit = rule.defaultUnit; setTimeframeUnit(unit); setDurationValue(rule.ranges[unit][0]); return } const range = rule?.ranges?.[timeframeUnit]; if (range) setDurationValue(v => Math.max(range[0], Math.min(range[1], Number(v) || range[0]))) }, [tradeType, subTradeType, timeframeUnit])
   useEffect(() => { if (!isRunning) { const s = parseFloat(stake) || 1.00; setCurrentStake(s); currentStakeRef.current = s } }, [stake, isRunning])
 
   useEffect(() => {
