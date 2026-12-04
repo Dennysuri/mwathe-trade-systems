@@ -7,7 +7,7 @@ const STRATEGY_DEFINITIONS = [
   ...['Over/Under', 'Matches/Differs', 'Even/Odd'].flatMap(subTradeType =>
     Array.from({ length: 10 }, (_, i) => ({ tradeType: 'Digits', subTradeType, timeframeUnit: 'Ticks', duration: i + 1 }))),
   ...['Rise/Fall', 'Higher/Lower'].flatMap(subTradeType => [
-    ...[5, 7, 10].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Ticks', duration })),
+    ...(subTradeType === 'Rise/Fall' ? [1, 5, 10] : [5, 7, 10]).map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Ticks', duration })),
     ...[15, 30, 59].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Seconds', duration })),
     ...[1, 15, 30, 59].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Minutes', duration })),
     ...[1, 12, 23].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Hours', duration }))
