@@ -151,11 +151,13 @@ export function getForwardContractCalibration(signal = {}, currency = 'USD', cur
   const breakEvenValues = [historicalBreakEven, currentBreakEvenRate].filter(Number.isFinite);
   const maxBreakEvenRate = breakEvenValues.length ? Math.max(...breakEvenValues) : null;
   const baseline = theoreticalBaseline(signal);
-  // Harder Digit barriers are judged against their own theoretical hit rate;
-  // non-Digit families retain the 90% target. All families must still beat
-  // the actual quote break-even rate with conservative statistical evidence.
-  const targetWinRate = baseline === null ? TARGET_WIN_RATE
-    : Math.min(0.99, baseline + Math.max(0.02, (1 - baseline) * 0.1));
+  // Every exact Digit profile must meet the user's >=90% forward win-rate
+  // target. Contract difficulty raises the bar further above the theoretical
+  // baseline; it never lowers the target for a harder barrier. The observed
+  // lower confidence bound must also clear the live quote's break-even rate.
+  const difficultyAdjustedTarget = baseline === null ? TARGET_WIN_RATE
+    : baseline + Math.max(0.02, (1 - baseline) * 0.1);
+  const targetWinRate = Math.min(0.99, Math.max(TARGET_WIN_RATE, difficultyAdjustedTarget));
   const calibrated = currentQuoteValid && trades >= MIN_FORWARD_TRADES && winRate >= targetWinRate
     && recentTrades >= 50 && recentWinRate >= targetWinRate
     && lowerBound !== null && recentLowerBound !== null && maxBreakEvenRate !== null
