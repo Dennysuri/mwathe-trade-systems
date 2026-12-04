@@ -9,41 +9,45 @@ const STRATEGY_DEFINITIONS = [
       tradeType: 'Digits', subTradeType, timeframeUnit: 'Ticks', duration: i + 1
     }))),
   ...['Rise/Fall', 'Higher/Lower'].flatMap(subTradeType => [
-    ...[5, 6, 7, 8, 9, 10].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Ticks', duration })),
+    ...(subTradeType === 'Rise/Fall' ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] : [5, 6, 7, 8, 9, 10]).map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Ticks', duration })),
     ...[15, 30, 45, 59].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Seconds', duration })),
     ...[1, 5, 15, 30, 45, 59].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Minutes', duration })),
     ...[1, 6, 12, 18, 23].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Hours', duration }))
   ]),
-  ...[1, 2, 3, 5, 8, 10].map(duration => ({
+  ...[5, 6, 7, 8, 9, 10].map(duration => ({
     tradeType: 'Touch & No Touch', subTradeType: 'Touch/No Touch', timeframeUnit: 'Ticks', duration
   })),
-  ...[1, 5, 15, 30].map(duration => ({
+  ...[2, 5, 10, 15, 30, 45, 59].map(duration => ({
     tradeType: 'Touch & No Touch', subTradeType: 'Touch/No Touch', timeframeUnit: 'Minutes', duration
   })),
   { tradeType: 'Multipliers', subTradeType: 'Multipliers', timeframeUnit: 'Auto', duration: 1 },
-  ...[10, 25, 50, 85].map(duration => ({
+  ...[1, 5, 10, 25, 50, 85].map(duration => ({
     tradeType: 'Accumulators', subTradeType: '', timeframeUnit: 'Ticks', duration
   })),
-  ...[1, 5, 15, 30, 60].map(duration => ({
+  ...Array.from({ length: 59 }, (_, index) => index + 1).map(duration => ({
     tradeType: 'Vanillas', subTradeType: 'Call/Put', timeframeUnit: 'Minutes', duration
   })),
-  ...[1, 4, 24].map(duration => ({
-    tradeType: 'Vanillas', subTradeType: 'Call/Put',
-    timeframeUnit: duration === 24 ? 'Hours' : 'Hours', duration
+  ...Array.from({ length: 23 }, (_, index) => index + 1).map(duration => ({
+    tradeType: 'Vanillas', subTradeType: 'Call/Put', timeframeUnit: 'Hours', duration
   })),
-  ...[1, 7].map(duration => ({
-    tradeType: 'Vanillas', subTradeType: 'Call/Put', timeframeUnit: 'Days', duration
-  })),
-  ...[1, 2, 3, 4, 5, 6, 8, 10].map(duration => ({
+  ...[5, 6, 7, 8, 9, 10].map(duration => ({
     tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Ticks', duration
   })),
-  ...[1, 5, 15, 30].map(duration => ({
-    tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Minutes', duration
-  }))
+  ...[15, 30, 45, 59].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Seconds', duration })),
+  ...[1, 5, 15, 30, 45, 59].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Minutes', duration })),
+  ...[1, 6, 12, 18, 23].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Hours', duration }))
 ];
 
 export function buildStrategyProfiles(selectedConfig = {}) {
-  const profiles = STRATEGY_DEFINITIONS.map(definition => {
+  const profiles = STRATEGY_DEFINITIONS.filter(definition => {
+    const selected = definition.tradeType === selectedConfig.tradeType
+      && definition.subTradeType === (selectedConfig.subTradeType || '');
+    if (!selected || selectedConfig.timeframeUnit === 'Auto' || !selectedConfig.timeframeUnit) return true;
+    if (definition.timeframeUnit !== selectedConfig.timeframeUnit) return false;
+    const min = Number(selectedConfig.durationMin ?? selectedConfig.duration ?? 1);
+    const max = Number(selectedConfig.durationMax ?? selectedConfig.duration ?? min);
+    return definition.duration >= Math.min(min, max) && definition.duration <= Math.max(min, max);
+  }).map(definition => {
     const selected = definition.tradeType === selectedConfig.tradeType
       && definition.subTradeType === (selectedConfig.subTradeType || '');
     return {
