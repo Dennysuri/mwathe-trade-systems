@@ -151,7 +151,9 @@ export function findSelectedStrategyOpportunity(ranked, selectedConfig = {}) {
     && (!selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
       || item.profile?.timeframeUnit === selectedConfig.timeframeUnit)
     && (!selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
-      || item.profile?.duration === Number(selectedConfig.duration))
+      || Number(item.profile?.duration) === Number(selectedConfig.duration))
+    && (!selectedConfig.option || selectedConfig.option === 'Both'
+      || item.signal?.option === selectedConfig.option)
   ) || null;
 }
 
