@@ -148,6 +148,10 @@ export function findSelectedStrategyOpportunity(ranked, selectedConfig = {}) {
   return (ranked || []).find(item =>
     item.profile?.tradeType === selectedConfig.tradeType
     && item.profile?.subTradeType === (selectedConfig.subTradeType || '')
+    && (!selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
+      || item.profile?.timeframeUnit === selectedConfig.timeframeUnit)
+    && (!selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
+      || item.profile?.duration === Number(selectedConfig.duration))
   ) || null;
 }
 
