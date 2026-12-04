@@ -5,6 +5,7 @@ import { MARKET_SYMBOLS, VOLATILITY_MARKETS, buildProposal } from '../services/t
 import { rankLiveStrategyUniverse, findSelectedStrategyOpportunity } from '../services/strategyUniverse'
 import { beginPaperTrial, advancePaperTrials, getPaperForwardSummary } from '../services/paperForwardCalibration'
 import { createMarketWindow, seedMarketWindow, appendLiveTick, isLiveReady } from '../services/liveMarketWindow'
+import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -31,15 +32,7 @@ const OPTIONS = {
   'Touch/No Touch': ['Touch','No Touch','Both'], 'Call/Put': ['Call','Put','Both'],
   Multipliers: ['Up','Down','Both']
 }
-const TIMEFRAME_RULES = {
-  Accumulators:{units:['Ticks'],defaultUnit:'Ticks',min:10,max:85,fixed:true,label:'10 - 85 ticks (risk-managed)'},
-  Multipliers:{units:['Auto'],defaultUnit:'Auto',min:1,max:1,fixed:true,label:'Auto (market dependent)'},
-  Digits:{units:['Ticks'],defaultUnit:'Ticks',min:1,max:10,fixed:false},
-  Turbos:{units:['Ticks','Minutes'],defaultUnit:'Ticks',min:1,maxMap:{Ticks:10,Minutes:1440},fixed:false},
-  'Ups & Downs':{units:['Ticks','Seconds','Minutes','Hours'],defaultUnit:'Ticks',min:5,minMap:{Ticks:5,Seconds:15,Minutes:1,Hours:1},maxMap:{Ticks:10,Seconds:59,Minutes:59,Hours:23},fixed:false},
-  'Touch & No Touch':{units:['Ticks','Minutes'],defaultUnit:'Ticks',min:1,maxMap:{Ticks:10,Minutes:1440},fixed:false},
-  Vanillas:{units:['Minutes','Hours','Days'],defaultUnit:'Minutes',min:1,maxMap:{Minutes:1440,Hours:24,Days:30},fixed:false}
-}
+const TRADE_TIMEFRAME_RULES = TIMEFRAME_RULES
 const TRADE_TYPES=Object.keys(TIMEFRAME_RULES)
 const lastDigit=value=>{const s=String(value);const decimals=s.includes('.')?s.split('.')[1]:'';return Number((decimals || s).slice(-1))}
 const mean=values=>values.reduce((a,b)=>a+b,0)/(values.length||1)
@@ -84,13 +77,16 @@ const analyseSeries=(prices,config)=>{
 export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setProgress,aiLogs,setAiLogs,finalSignal,setFinalSignal,intervalRef,onSignalGenerated,token,accountId,currency='USD'}){
   const [tradeType,setTradeType]=useState('Digits'),[subTradeType,setSubTradeType]=useState('Over/Under'),[option,setOption]=useState('Over')
   const [predictedDigit,setPredictedDigit]=useState('5'),[analysisDuration,setAnalysisDuration]=useState(10),[lastDigits,setLastDigits]=useState(300)
-  const [timeframeUnit,setTimeframeUnit]=useState('Auto'),[durationValue,setDurationValue]=useState(1),[validationError,setValidationError]=useState('')
+  const [timeframeUnit,setTimeframeUnit]=useState('Ticks'),[durationValue,setDurationValue]=useState(1),[validationError,setValidationError]=useState('')
   const wsRef=useRef(null),windowsRef=useRef({}),pricesRef=useRef({}),lastTickAtRef=useRef({}),timerRef=useRef(null),activeRef=useRef(false),scanInFlightRef=useRef(false),lastEmittedSignalRef=useRef({}),cycleStartedAtRef=useRef(Date.now()),configRef=useRef(null),proposalReqIdRef=useRef(920000),paperQuoteRequestsRef=useRef(new Map()),paperQuoteInFlightRef=useRef(new Set())
+  const activeRule = getTimeframeRule(tradeType, subTradeType)
+  const activeTimeframeUnit = activeRule.units.includes(timeframeUnit) ? timeframeUnit : activeRule.defaultUnit
   const addLog=msg=>setAiLogs(prev=>[...prev.slice(-1999),`[${new Date().toLocaleTimeString()}] ${msg}`])
-  configRef.current={tradeType,subTradeType,option,predictedDigit:Number(predictedDigit),duration:durationValue,timeframeUnit:'Auto',timeframeMode:'Auto',analysisDuration,lastDigits,currency}
+  configRef.current={tradeType,subTradeType,option,predictedDigit:Number(predictedDigit),...normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType),timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',analysisDuration,lastDigits,currency}
   useEffect(()=>{if(SUB_TRADE_TYPES[tradeType]?.length)setSubTradeType(SUB_TRADE_TYPES[tradeType][0]);else setSubTradeType('')},[tradeType])
   useEffect(()=>{if(subTradeType&&OPTIONS[subTradeType])setOption(OPTIONS[subTradeType][0])},[subTradeType])
-  useEffect(()=>{setTimeframeUnit('Auto');setDurationValue(1)},[tradeType])
+  useEffect(()=>{const rule=getTimeframeRule(tradeType,subTradeType),unit=rule?.defaultUnit||'Ticks';setTimeframeUnit(unit);setDurationValue(rule?.ranges?.[unit]?.[0]||1)},[tradeType])
+  useEffect(()=>{const rule=getTimeframeRule(tradeType,subTradeType);if(rule&&!rule.units.includes(timeframeUnit)){const unit=rule.defaultUnit;setTimeframeUnit(unit);setDurationValue(rule.ranges[unit][0]);return}const range=rule?.ranges?.[timeframeUnit];if(range)setDurationValue(v=>Math.max(range[0],Math.min(range[1],Number(v)||range[0])))},[tradeType,subTradeType,timeframeUnit])
   const stopScanner=()=>{activeRef.current=false;setIsAnalyzing(false);setProgress(0)}
   const publishCandidate=(best,config)=>{
     if(!isLiveReady(windowsRef.current[best.symbol],{now:Date.now(),maxAgeMs:5000,minLiveTicks:1})){addLog('Candidate expired before publication; waiting for a fresh live setup.');return}
@@ -242,6 +238,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
     <div className="bg-mwathe-darkgray rounded-xl p-4 border border-gray-800 space-y-3">
       <div className="grid grid-cols-2 gap-3"><div><label className="text-[10px] text-mwathe-gray uppercase font-bold">Trade Type</label><select value={tradeType} onChange={e=>setTradeType(e.target.value)} disabled={isAnalyzing} className="w-full bg-mwathe-black border border-gray-700 rounded-lg px-2 py-2 text-xs mt-1">{TRADE_TYPES.map(t=><option key={t}>{t}</option>)}</select></div>{SUB_TRADE_TYPES[tradeType]?.length>0&&<div><label className="text-[10px] text-mwathe-gray uppercase font-bold">Sub Type</label><select value={subTradeType} onChange={e=>setSubTradeType(e.target.value)} disabled={isAnalyzing} className="w-full bg-mwathe-black border border-gray-700 rounded-lg px-2 py-2 text-xs mt-1">{SUB_TRADE_TYPES[tradeType].map(t=><option key={t}>{t}</option>)}</select></div>}</div>
       {subTradeType&&OPTIONS[subTradeType]&&<div><label className="text-[10px] text-mwathe-gray uppercase font-bold mb-1 block">Option</label><div className="grid grid-cols-3 gap-2">{OPTIONS[subTradeType].map(opt=><button key={opt} onClick={()=>setOption(opt)} disabled={isAnalyzing} className={`py-1.5 rounded-lg text-xs font-bold border ${option===opt?'bg-mwathe-green/20 border-mwathe-green text-mwathe-green':'bg-mwathe-black border-gray-700 text-mwathe-gray'}`}>{opt}</button>)}</div></div>}
+      <div className="grid grid-cols-2 gap-3"><div><label className="text-[10px] text-mwathe-gray uppercase font-bold">Timeframe Unit</label><select value={activeTimeframeUnit} onChange={e=>{const unit=e.target.value;setTimeframeUnit(unit);setDurationValue(getTimeframeRule(tradeType,subTradeType).ranges[unit][0])}} disabled={isAnalyzing} className="w-full bg-mwathe-black border border-gray-700 rounded-lg px-2 py-2 text-xs mt-1">{activeRule.units.map(unit=><option key={unit}>{unit}</option>)}</select></div><div><label className="text-[10px] text-mwathe-gray uppercase font-bold">Value Space ({activeRule.ranges[activeTimeframeUnit][0]}–{activeRule.ranges[activeTimeframeUnit][1]})</label><input type="number" min={activeRule.ranges[activeTimeframeUnit][0]} max={activeRule.ranges[activeTimeframeUnit][1]} value={durationValue} onChange={e=>setDurationValue(e.target.value)} disabled={isAnalyzing||timeframeUnit==='Auto'} className="w-full bg-mwathe-black border border-gray-700 rounded-lg px-2 py-2 text-xs mt-1"/></div></div>
       <div className="grid grid-cols-2 gap-3"><div><label className="text-[10px] text-mwathe-gray uppercase font-bold">Analysis Window: {analysisDuration}s</label><input type="range" min="10" max="59" value={analysisDuration} onChange={e=>setAnalysisDuration(Number(e.target.value))} disabled={isAnalyzing} className="w-full accent-mwathe-green mt-1"/></div>{tradeType==='Digits'&&<div><label className="text-[10px] text-mwathe-gray uppercase font-bold">History Ticks (200-500)</label><input type="number" min="200" max="500" value={lastDigits} onChange={e=>setLastDigits(Math.max(200,Math.min(500,Number(e.target.value))))} disabled={isAnalyzing} className="w-full bg-mwathe-black border border-gray-700 rounded-lg px-2 py-2 text-xs mt-1"/></div>}</div>
       {tradeType==='Digits'&&<div><label className="text-[10px] text-mwathe-gray uppercase font-bold">Target Digit (0-9)</label><input type="number" min="0" max="9" value={predictedDigit} onChange={e=>setPredictedDigit(e.target.value)} disabled={isAnalyzing} className="w-full bg-mwathe-black border border-gray-700 rounded-lg px-2 py-2 text-xs mt-1"/></div>}
     </div>

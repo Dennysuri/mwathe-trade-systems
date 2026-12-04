@@ -4,7 +4,7 @@
  * Multipliers have no expiry duration, Accumulators require at least 10 ticks,
  * and Vanillas use an absolute expiry timestamp rather than tick duration.
  */
-export function resolveAutoContractTiming({ tradeType } = {}) {
+export function resolveAutoContractTiming({ tradeType, subTradeType } = {}) {
   if (tradeType === 'Multipliers') {
     return { timeframeMode: 'Auto', timeframeUnit: 'Auto', duration: null, expiryEpoch: null };
   }

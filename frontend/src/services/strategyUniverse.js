@@ -5,41 +5,24 @@ import { rankLiveMarketOpportunities } from './liveOpportunityEngine.js';
 // authoritative for whether a particular market actually supports the contract.
 const STRATEGY_DEFINITIONS = [
   ...['Over/Under', 'Matches/Differs', 'Even/Odd'].flatMap(subTradeType =>
-    Array.from({ length: 10 }, (_, i) => ({
-      tradeType: 'Digits', subTradeType, timeframeUnit: 'Ticks', duration: i + 1
-    }))),
+    Array.from({ length: 10 }, (_, i) => ({ tradeType: 'Digits', subTradeType, timeframeUnit: 'Ticks', duration: i + 1 }))),
   ...['Rise/Fall', 'Higher/Lower'].flatMap(subTradeType => [
-    ...[5, 6, 7, 8, 9, 10].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Ticks', duration })),
-    ...[15, 30, 45, 59].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Seconds', duration })),
-    ...[1, 5, 15, 30, 45, 59].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Minutes', duration })),
-    ...[1, 6, 12, 18, 23].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Hours', duration }))
+    ...(subTradeType === 'Rise/Fall' ? [1, 5, 10] : [5, 7, 10]).map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Ticks', duration })),
+    ...[15, 30, 59].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Seconds', duration })),
+    ...[1, 15, 30, 59].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Minutes', duration })),
+    ...[1, 12, 23].map(duration => ({ tradeType: 'Ups & Downs', subTradeType, timeframeUnit: 'Hours', duration }))
   ]),
-  ...[1, 2, 3, 5, 8, 10].map(duration => ({
-    tradeType: 'Touch & No Touch', subTradeType: 'Touch/No Touch', timeframeUnit: 'Ticks', duration
-  })),
-  ...[1, 5, 15, 30].map(duration => ({
-    tradeType: 'Touch & No Touch', subTradeType: 'Touch/No Touch', timeframeUnit: 'Minutes', duration
-  })),
+  ...[5, 7, 10].map(duration => ({ tradeType: 'Touch & No Touch', subTradeType: 'Touch/No Touch', timeframeUnit: 'Ticks', duration })),
+  ...[2, 30, 59].map(duration => ({ tradeType: 'Touch & No Touch', subTradeType: 'Touch/No Touch', timeframeUnit: 'Minutes', duration })),
+  ...[1, 12, 23].map(duration => ({ tradeType: 'Touch & No Touch', subTradeType: 'Touch/No Touch', timeframeUnit: 'Hours', duration })),
   { tradeType: 'Multipliers', subTradeType: 'Multipliers', timeframeUnit: 'Auto', duration: 1 },
-  ...[10, 25, 50, 85].map(duration => ({
-    tradeType: 'Accumulators', subTradeType: '', timeframeUnit: 'Ticks', duration
-  })),
-  ...[1, 5, 15, 30, 60].map(duration => ({
-    tradeType: 'Vanillas', subTradeType: 'Call/Put', timeframeUnit: 'Minutes', duration
-  })),
-  ...[1, 4, 24].map(duration => ({
-    tradeType: 'Vanillas', subTradeType: 'Call/Put',
-    timeframeUnit: duration === 24 ? 'Hours' : 'Hours', duration
-  })),
-  ...[1, 7].map(duration => ({
-    tradeType: 'Vanillas', subTradeType: 'Call/Put', timeframeUnit: 'Days', duration
-  })),
-  ...[1, 2, 3, 4, 5, 6, 8, 10].map(duration => ({
-    tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Ticks', duration
-  })),
-  ...[1, 5, 15, 30].map(duration => ({
-    tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Minutes', duration
-  }))
+  ...[1, 10, 40, 85].map(duration => ({ tradeType: 'Accumulators', subTradeType: '', timeframeUnit: 'Ticks', duration })),
+  ...[1, 15, 30, 59].map(duration => ({ tradeType: 'Vanillas', subTradeType: 'Call/Put', timeframeUnit: 'Minutes', duration })),
+  ...[1, 12, 23].map(duration => ({ tradeType: 'Vanillas', subTradeType: 'Call/Put', timeframeUnit: 'Hours', duration })),
+  ...[5, 7, 10].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Ticks', duration })),
+  ...[15, 30, 59].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Seconds', duration })),
+  ...[1, 30, 59].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Minutes', duration })),
+  ...[1, 12, 23].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Hours', duration }))
 ];
 
 export function buildStrategyProfiles(selectedConfig = {}) {
@@ -165,6 +148,10 @@ export function findSelectedStrategyOpportunity(ranked, selectedConfig = {}) {
   return (ranked || []).find(item =>
     item.profile?.tradeType === selectedConfig.tradeType
     && item.profile?.subTradeType === (selectedConfig.subTradeType || '')
+    && (!selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
+      || item.profile?.timeframeUnit === selectedConfig.timeframeUnit)
+    && (!selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
+      || item.profile?.duration === Number(selectedConfig.duration))
   ) || null;
 }
 

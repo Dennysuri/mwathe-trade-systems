@@ -15,7 +15,7 @@ test('strategy universe covers all supported families and a duration ladder', ()
   assert.equal(selected.duration, 4);
   assert.equal(selected.timeframeUnit, 'Ticks');
   assert.ok(profiles.some(item => item.profileId === 'Vanillas|Call/Put|Minutes|1'));
-  assert.equal(getStrategyUniverseDefinitions().length, 109);
+  assert.equal(getStrategyUniverseDefinitions().length, 89);
 });
 
 test('strategy universe ranks market and subtype candidates together while preserving research-only status', async () => {
