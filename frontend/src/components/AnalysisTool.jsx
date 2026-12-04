@@ -83,10 +83,10 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
   const activeTimeframeUnit = activeRule.units.includes(timeframeUnit) ? timeframeUnit : activeRule.defaultUnit
   const addLog=msg=>setAiLogs(prev=>[...prev.slice(-1999),`[${new Date().toLocaleTimeString()}] ${msg}`])
   configRef.current={tradeType,subTradeType,option,predictedDigit:Number(predictedDigit),...normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType),timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',analysisDuration,lastDigits,currency}
-  useEffect(()=>{if(SUB_TRADE_TYPES[tradeType]?.length)setSubTradeType(SUB_TRADE_TYPES[tradeType][0]);else setSubTradeType('')},[tradeType,subTradeType])
+  useEffect(()=>{if(SUB_TRADE_TYPES[tradeType]?.length)setSubTradeType(SUB_TRADE_TYPES[tradeType][0]);else setSubTradeType('')},[tradeType])
   useEffect(()=>{if(subTradeType&&OPTIONS[subTradeType])setOption(OPTIONS[subTradeType][0])},[subTradeType])
   useEffect(()=>{const rule=getTimeframeRule(tradeType,subTradeType),unit=rule?.defaultUnit||'Ticks';setTimeframeUnit(unit);setDurationValue(rule?.ranges?.[unit]?.[0]||1)},[tradeType])
-  useEffect(()=>{const rule=TIMEFRAME_RULES[tradeType];if(rule&&!rule.units.includes(timeframeUnit)){const unit=rule.defaultUnit;setTimeframeUnit(unit);setDurationValue(rule.ranges[unit][0]);return}const range=rule?.ranges?.[timeframeUnit];if(range)setDurationValue(v=>Math.max(range[0],Math.min(range[1],Number(v)||range[0])))},[tradeType,timeframeUnit])
+  useEffect(()=>{const rule=getTimeframeRule(tradeType,subTradeType);if(rule&&!rule.units.includes(timeframeUnit)){const unit=rule.defaultUnit;setTimeframeUnit(unit);setDurationValue(rule.ranges[unit][0]);return}const range=rule?.ranges?.[timeframeUnit];if(range)setDurationValue(v=>Math.max(range[0],Math.min(range[1],Number(v)||range[0])))},[tradeType,subTradeType,timeframeUnit])
   const stopScanner=()=>{activeRef.current=false;setIsAnalyzing(false);setProgress(0)}
   const publishCandidate=(best,config)=>{
     if(!isLiveReady(windowsRef.current[best.symbol],{now:Date.now(),maxAgeMs:5000,minLiveTicks:1})){addLog('Candidate expired before publication; waiting for a fresh live setup.');return}
