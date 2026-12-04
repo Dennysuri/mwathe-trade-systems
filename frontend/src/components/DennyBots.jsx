@@ -123,7 +123,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
-  useEffect(() => { setTimeframeUnit('Auto'); setDurationValue(1) }, [tradeType])
+  useEffect(() => { const rule=getTimeframeRule(tradeType,subTradeType); const unit=rule?.defaultUnit || 'Ticks'; setTimeframeUnit(unit); setDurationValue(rule?.ranges?.[unit]?.[0] || 1) }, [tradeType, subTradeType])
   useEffect(() => { if (!isRunning) { const s = parseFloat(stake) || 1.00; setCurrentStake(s); currentStakeRef.current = s } }, [stake, isRunning])
 
   useEffect(() => {
