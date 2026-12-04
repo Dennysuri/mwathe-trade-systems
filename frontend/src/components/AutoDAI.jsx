@@ -25,7 +25,6 @@ const copyLogFeed = async (entries) => {
 const VOLATILITY_INDICES = ['Volatility 10 (1s) Index', 'Volatility 10 Index', 'Volatility 15 (1s) Index', 'Volatility 25 (1s) Index', 'Volatility 25 Index', 'Volatility 30 (1s) Index', 'Volatility 50 (1s) Index', 'Volatility 50 Index', 'Volatility 75 (1s) Index', 'Volatility 75 Index', 'Volatility 90 (1s) Index', 'Volatility 100 (1s) Index', 'Volatility 100 Index']
 const SYMBOL_MAP = Object.fromEntries(VOLATILITY_MARKETS)
 const MARTINGALE_FACTOR = 1.5
-const TRADE_TYPES = ['Digits']
 const SUB_TRADE_TYPES = { 'Digits': ['Over/Under', 'Matches/Differs', 'Even/Odd'] }
 const OPTIONS = { 'Over/Under': ['Over', 'Under', 'Both'], 'Even/Odd': ['Even', 'Odd', 'Both'], 'Matches/Differs': ['Matches', 'Differs', 'Both'] }
 const TIMEFRAME_RULES = { 'Digits': { units: ['Ticks'], defaultUnit: 'Ticks', min: 1, max: 10, fixed: false } }
@@ -37,7 +36,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const [password, setPassword] = useState('')
   const [passwordError, setPasswordError] = useState('')
   const [selectedMarket, setSelectedMarket] = useState('Volatility 100 (1s) Index')
-  const [tradeType, setTradeType] = useState('Digits')
+  const [tradeType] = useState('Digits')
   const [subTradeType, setSubTradeType] = useState('Over/Under')
   const [option, setOption] = useState('Over')
   const [predictedDigit, setPredictedDigit] = useState('5')
