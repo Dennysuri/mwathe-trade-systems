@@ -145,7 +145,7 @@ export async function rankLiveStrategyUniverse(markets, selectedConfig = {}, opt
 }
 
 export function findSelectedStrategyOpportunity(ranked, selectedConfig = {}) {
-  return (ranked || []).find(item =>
+  const matches = (ranked || []).filter(item =>
     item.profile?.tradeType === selectedConfig.tradeType
     && item.profile?.subTradeType === (selectedConfig.subTradeType || '')
     && (!selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
@@ -154,7 +154,9 @@ export function findSelectedStrategyOpportunity(ranked, selectedConfig = {}) {
       || Number(item.profile?.duration) === Number(selectedConfig.duration))
     && (!selectedConfig.option || selectedConfig.option === 'Both'
       || item.signal?.option === selectedConfig.option)
-  ) || null;
+  );
+  // Prefer an executable candidate over a higher-scoring watch-only observation.
+  return matches.find(item => item.qualified === true) || matches[0] || null;
 }
 
 export function getStrategyUniverseDefinitions() {
