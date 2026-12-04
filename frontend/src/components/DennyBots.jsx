@@ -68,7 +68,7 @@ const analyzePriceTrade = (tickHistory) => {
   return { confidence: Math.min(confidence, 99), signal, reasons }
 }
 
-export default function DennyBots({ token, accountId, currency = 'USD', onBalanceUpdate, signals = [], connectedMode = false, onConnectedModeChange = () => {}, analysisRunning = false, onAnalysisStop = () => {} }) {
+export default function DennyBots({ token, accountId, currency = 'USD', balanceReady = false, onBalanceUpdate, signals = [], connectedMode = false, onConnectedModeChange = () => {}, analysisRunning = false, onAnalysisStop = () => {} }) {
   const [selectedMarket, setSelectedMarket] = useState('Volatility 100 (1s) Index')
   const [tradeType, setTradeType] = useState('Digits')
   const [subTradeType, setSubTradeType] = useState('Over/Under')
@@ -127,14 +127,16 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   useEffect(() => { if (!isRunning) { const s = parseFloat(stake) || 1.00; setCurrentStake(s); currentStakeRef.current = s } }, [stake, isRunning])
 
   useEffect(() => {
-    if (!token || !accountId) return
+    let disposed = false
+    if (!token || !accountId) return undefined
     const connectWS = async () => {
       try {
         const response = await fetch(`https://api.derivws.com/trading/v1/options/accounts/${accountId}/otp`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } })
         const data = await response.json()
+        if (disposed) return
         const wsUrl = data.data?.url
         if (!wsUrl) throw new Error('No WebSocket URL')
-        if (wsRef.current) wsRef.current.close()
+        if (wsRef.current) { const previous = wsRef.current; wsRef.current = null; previous.close() }
         const ws = new WebSocket(wsUrl)
         wsRef.current = ws
         ws.onopen = () => { 
@@ -143,6 +145,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
           ws.send(JSON.stringify({ ticks_history: SYMBOL_MAP[selectedMarket], count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqIdRef.current++ }))
         }
         ws.onmessage = (event) => {
+          if (disposed || wsRef.current !== ws) return
           try {
             const msg = JSON.parse(event.data)
             if (msg.msg_type === 'history' && msg.history?.prices) { tickHistoryRef.current = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500); if (msg.subscription?.id) tickSubscriptionRef.current = msg.subscription.id }
@@ -150,12 +153,12 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
             if (msg.msg_type === 'balance' && onBalanceUpdate) onBalanceUpdate(parseFloat(msg.balance.balance))
           } catch (e) {}
         }
-        ws.onerror = () => addLog('❌ WS Error')
-        ws.onclose = () => addLog('🔌 Disconnected')
+        ws.onerror = () => { if (!disposed && wsRef.current === ws) addLog('❌ WS Error') }
+        ws.onclose = () => { if (!disposed && wsRef.current === ws) { wsRef.current = null; addLog('🔌 Disconnected') } }
       } catch (err) { addLog(` Connection failed`) }
     }
     connectWS()
-    return () => { if (wsRef.current) wsRef.current.close() }
+    return () => { disposed = true; if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() } }
   }, [token, accountId])
 
   const wsRequest = (request) => {
@@ -406,6 +409,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
 
   const startBot = () => {
     setValidationError('')
+    if (!balanceReady) { setValidationError('Waiting for the selected account balance to be confirmed.'); return }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }
     isRunningRef.current = true
     setIsRunning(true)
