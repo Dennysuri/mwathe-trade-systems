@@ -99,6 +99,16 @@ test('forward calibration identity is isolated by volatility market', () => {
   assert.notEqual(first.key,second.key);
 });
 
+test('forward calibration never lowers the 90% target for a harder Digit barrier', () => {
+  const hardOver = getForwardContractCalibration({symbol:'R_100',tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:8,duration:1,timeframeUnit:'Ticks'});
+  const easyOver = getForwardContractCalibration({symbol:'R_100',tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:1,duration:1,timeframeUnit:'Ticks'});
+  const matches = getForwardContractCalibration({symbol:'R_100',tradeType:'Digits',subTradeType:'Matches/Differs',option:'Matches',predictedDigit:5,duration:1,timeframeUnit:'Ticks'});
+  assert.equal(hardOver.theoreticalBaseline, 0.1);
+  assert.equal(hardOver.targetWinRate, 0.9);
+  assert.equal(easyOver.targetWinRate, 0.9);
+  assert.equal(matches.targetWinRate, 0.92);
+});
+
 test('bounded recovery permits a third attempt while enforcing the 3x cap and a five-loss ceiling', () => {
   assert.equal(boundedNextStake(1, 2.25, 1.5, 3), 3);
   assert.equal(boundedNextStake(1, 3, 1.5, 4), 3);
