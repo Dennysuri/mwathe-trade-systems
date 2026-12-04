@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, Activity } from 'lucide-react'
-import { buildProposal, isFreshSignal, boundedNextStake, VOLATILITY_MARKETS } from '../services/tradingCore'
+import { buildProposal, isFreshSignal, calculateDennyRecoveryStake, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
@@ -284,7 +284,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           setConfidenceScore(analysis.confidence)
           addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
 
-          const minConf = Math.max(parseFloat(minConfidence) || 70, consecutiveLossesRef.current >= 1 ? 82 : 0)
+          const minConf = Math.max(parseFloat(minConfidence) || 70, (consecutiveLossesRef.current >= 1 || sessionPLRef.current < -0.005) ? 82 : 0)
           if (analysis.confidence < minConf) {
             addLog(`⏸️ Setup score ${analysis.confidence} below threshold ${minConf}. No trade.`)
             await new Promise(r => setTimeout(r, 1500))
@@ -299,7 +299,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         let proposalReq
         let executionSignal = null
         if (connectedMode) {
-          const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id) && (consecutiveLossesRef.current < 1 || Number(item.setupScore || item.confidence || 0) >= 82))
+          const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id) && ((consecutiveLossesRef.current < 1 && sessionPLRef.current >= -0.005) || Number(item.setupScore || item.confidence || 0) >= 82))
           if (!signal) { await new Promise(r => setTimeout(r, 1000)); continue }
           consumedSignalsRef.current.add(signal.id)
           executionSignal = signal
@@ -355,21 +355,25 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         if (isWin) {
           winsRef.current += 1
           consecutiveLossesRef.current = 0
-          const recoveryDeficit = Math.max(0, -sessionPLRef.current)
-          if (recoveryDeficit <= 0.005) {
-            currentStakeRef.current = roundStake(parseFloat(stake))
-            addLog(`✅ WON +${profit.toFixed(2)} | Recovery cleared; base stake restored`)
-          } else {
-            addLog(`✅ WON +${profit.toFixed(2)} | Recovery continues; remaining deficit ${recoveryDeficit.toFixed(2)}; stake retained at ${currentStakeRef.current.toFixed(2)}`)
-          }
         } else {
           lossesRef.current += 1
           consecutiveLossesRef.current += 1
-          const baseStake = Math.max(0.01, parseFloat(stake) || 1)
-          const martingale = Math.max(1, parseFloat(martingaleFactor) || 1.5)
-          const stakeCap = roundStake(baseStake * 3)
-          currentStakeRef.current = roundStake(Math.min(stakeCap, currentStakeRef.current * martingale))
-          addLog(`❌ LOST -${Math.abs(profit).toFixed(2)} | Recovery stake: ${currentStakeRef.current.toFixed(2)} (${martingale.toFixed(2)}x; cap ${stakeCap.toFixed(2)})`)
+        }
+        const recovery = calculateDennyRecoveryStake({
+          baseStake: stake,
+          currentStake: currentStakeRef.current,
+          martingaleFactor,
+          sessionPL: sessionPLRef.current,
+          profit,
+          maxMultiplier: 3
+        })
+        currentStakeRef.current = recovery.nextStake
+        if (isWin && recovery.recovered) {
+          addLog(`✅ WON +$${profit.toFixed(2)} | Cumulative recovery cleared; base stake restored`)
+        } else if (isWin) {
+          addLog(`✅ WON +$${profit.toFixed(2)} | Recovery continues; deficit $${recovery.recoveryDeficit.toFixed(2)}; stake retained $${currentStakeRef.current.toFixed(2)}`)
+        } else {
+          addLog(`❌ LOST -$${Math.abs(profit).toFixed(2)} | Next recovery stake $${currentStakeRef.current.toFixed(2)} (${Math.max(1,parseFloat(martingaleFactor)||1.5).toFixed(2)}x; cap $${recovery.cap.toFixed(2)})`)
         }
 
         setTotalTrades(totalTradesRef.current)
