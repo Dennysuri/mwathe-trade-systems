@@ -116,12 +116,14 @@ export function assessCandidateConfidence({ candidate, report, marketProfile, si
   const freshness = marketProfile?.fresh === false ? 0 : 1;
   const cadenceKnown = Number.isFinite(Number(marketProfile?.medianTickIntervalMs))
     && Number(marketProfile.medianTickIntervalMs) > 0;
+  const marketRegimeStrength = clamp(Number(marketProfile?.marketRegimeScore ?? 0.5), 0, 1);
+  const cadenceStrength = clamp(Number(marketProfile?.cadenceStability ?? 0.5), 0, 1);
   const confidence = 100 * (
-    edgeStrength * 0.25 + sampleStrength * 0.15 +
-    stabilityStrength * 0.15 + horizonStrength * 0.15 +
+    edgeStrength * 0.23 + sampleStrength * 0.13 +
+    stabilityStrength * 0.12 + horizonStrength * 0.13 +
     holdoutStrength * 0.10 + blockStrength * 0.05 +
     serialStrength * 0.05 + historyStrength * 0.05 +
-    freshness * 0.05
+    freshness * 0.04 + marketRegimeStrength * 0.10
   );
   const qualified = report.ready === true && report.candidate != null
     && edge >= requiredEdge && sampleSize >= 200
@@ -141,9 +143,13 @@ export function assessCandidateConfidence({ candidate, report, marketProfile, si
       serialIndependence: Math.round(serialStrength * 100),
       settledHistory: Math.round(historyStrength * 100),
       liveFreshness: Math.round(freshness * 100),
+      marketRegimeStability: Math.round(marketRegimeStrength * 100),
+      cadenceStability: Math.round(cadenceStrength * 100),
       marketTickIntervalMs: cadenceKnown ? Number(marketProfile.medianTickIntervalMs) : null,
       marketTicksPerMinute: Number.isFinite(Number(marketProfile?.ticksPerMinute)) ? Number(marketProfile.ticksPerMinute) : null,
-      marketVolatility: Number.isFinite(Number(marketProfile?.volatility)) ? Number(marketProfile.volatility) : null
+      marketVolatility: Number.isFinite(Number(marketProfile?.volatility)) ? Number(marketProfile.volatility) : null,
+      recentVolatility: Number.isFinite(Number(marketProfile?.recentVolatility)) ? Number(marketProfile.recentVolatility) : null,
+      volatilityRegimeRatio: Number.isFinite(Number(marketProfile?.volatilityRatio)) ? Number(marketProfile.volatilityRatio) : null
     },
     evidence: { requiredEdge, difficulty, effectiveSampleSize: temporal.effectiveSampleSize,
       horizonAgreement: temporal.horizonAgreement, holdoutEdge: temporal.holdoutEdge,
