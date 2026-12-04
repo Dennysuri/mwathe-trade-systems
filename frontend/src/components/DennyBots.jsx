@@ -158,7 +158,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
       } catch (err) { addLog(` Connection failed`) }
     }
     connectWS()
-    return () => { disposed = true; if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() } }
+    return () => { disposed = true; isRunningRef.current = false; setIsRunning(false); if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() } }
   }, [token, accountId])
 
   const wsRequest = (request) => {
