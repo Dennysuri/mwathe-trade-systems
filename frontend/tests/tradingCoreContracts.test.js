@@ -41,3 +41,13 @@ test('contract-specific duration fields are respected', () => {
   assert.equal(multiplier.duration,undefined);
   assert.deepEqual(multiplier.limit_order,{take_profit:2,stop_loss:1});
 });
+
+test('Rise/Fall proposal preserves a selected 30-second duration exactly', () => {
+  const proposal = buildProposal({
+    ...base, tradeType: 'Ups & Downs', subTradeType: 'Rise/Fall',
+    option: 'Fall', duration: 30, timeframeUnit: 'Seconds'
+  }, 1, 'USD');
+  assert.equal(proposal.contract_type, 'PUT');
+  assert.equal(proposal.duration, 30);
+  assert.equal(proposal.duration_unit, 's');
+});
