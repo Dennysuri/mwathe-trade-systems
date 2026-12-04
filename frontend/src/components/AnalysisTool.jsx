@@ -191,12 +191,16 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
       if(scanInFlightRef.current)return
       scanInFlightRef.current=true
       try{
-        const ranked=await rankLiveStrategyUniverse(MARKET_SYMBOLS.map(symbol=>({
-          symbol, name:VOLATILITY_MARKETS.find(([,marketSymbol])=>marketSymbol===symbol)?.[0]||symbol,
-          prices:windowsRef.current[symbol]?.values||[],
-          lastLiveAt:windowsRef.current[symbol]?.lastLiveAt||0,
-          liveTicks:windowsRef.current[symbol]?.liveTicks||0
-        })),config,{now,maxAgeMs:5000,minLiveTicks:1})
+        const ranked=await rankLiveStrategyUniverse(MARKET_SYMBOLS.map(symbol=>{
+          const window=windowsRef.current[symbol]
+          return {
+            symbol, name:VOLATILITY_MARKETS.find(([,marketSymbol])=>marketSymbol===symbol)?.[0]||symbol,
+            prices:window?.values||[],
+            livePrices:window ? window.values.filter((_,index)=>window.source[index]==='live') : [],
+            lastLiveAt:window?.lastLiveAt||0,
+            liveTicks:window?.liveTicks||0
+          }
+        }),config,{now,maxAgeMs:5000,minLiveTicks:1})
         const selectedBest=findSelectedStrategyOpportunity(ranked,config)
         const marketCount=new Set(ranked.map(item=>item.symbol)).size
         if(selectedBest?.qualified){
