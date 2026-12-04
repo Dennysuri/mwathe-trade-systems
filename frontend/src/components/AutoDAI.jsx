@@ -77,6 +77,9 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const contractUnavailableUntilRef = useRef({})
   const lastScanStatusRef = useRef('')
   const lastCalibrationBlockRef = useRef({})
+  const researchTimerRef = useRef(null)
+  const researchInFlightRef = useRef(false)
+  const latestOpportunityRef = useRef(null)
   const sessionRef = useRef({totalTrades:0,wins:0,losses:0,lossStreak:0,stake:0.35,pl:0})
   const recoveryLedgerRef = useRef(createRecoveryLedger(0.35))
   const configRef = useRef({stake,targetProfit,stopLoss})
@@ -280,56 +283,93 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     return () => { if (wsRef.current) { wsRef.current.close(); wsRef.current = null } }
   }, [isAuthenticated, token, accountId])
 
+  // Market research runs independently of proposal validation and contract settlement.
+  // This keeps all fresh market windows under continuous review while only one contract
+  // at a time is allowed to proceed through the execution pipeline.
+  const runResearchCycle = async () => {
+    const socket = wsRef.current
+    if (!socket || socket.readyState !== WebSocket.OPEN || !isRunningRef.current) return
+    if (researchInFlightRef.current) return
+    researchInFlightRef.current = true
+    try {
+      const config = configRef.current
+      const now = Date.now()
+      const candidates = (await Promise.all(MARKET_SYMBOLS
+        .filter(symbol => (contractUnavailableUntilRef.current[symbol] || 0) <= now
+          && historySeededRef.current.has(symbol) && isMarketFresh(symbol, now))
+        .map(async symbol => {
+          const ticks = tickHistoryRef.current[symbol] || []
+          const report = await evaluateStrategyEnsemble(ticks, {
+            tradeType: config.tradeType, subTradeType: config.subTradeType,
+            option: config.option, predictedDigit: Number(config.predictedDigit),
+            duration: config.durationValue, timeframeUnit: config.timeframeUnit, symbol,
+            pipSize: pipSizeBySymbolRef.current[symbol]
+          })
+          const candidate = report.candidate || report.watchCandidate
+          if (!candidate) return null
+          const selectedSignal = {
+            symbol, tradeType: config.tradeType, subTradeType: config.subTradeType,
+            option: config.option === 'Both' ? candidate.option : config.option,
+            predictedDigit: Number(config.predictedDigit), duration: config.durationValue,
+            timeframeUnit: config.timeframeUnit
+          }
+          const prices = ticks.slice(-21)
+          const moves = prices.slice(1).map((value, index) => value - prices[index])
+          const atr = moves.reduce((sum, value) => sum + Math.abs(value), 0) / Math.max(1, moves.length)
+          const marketProfile = getMarketBehaviorProfile(symbol, now)
+          const thamira = assessCandidateConfidence({
+            candidate, report, marketProfile, signal: selectedSignal,
+            ticks, pipSize: pipSizeBySymbolRef.current[symbol]
+          })
+          return {
+            symbol, ticks, atr, drift: ticks.at(-1) - ticks.at(-16),
+            score: candidate.score, edge: Number(candidate.evidence?.conservativeEdge ?? 0),
+            marketProfile, thamira, signal: selectedSignal, report,
+            option: candidate.option, qualified: Boolean(report.candidate),
+            researchedAt: now, sourceTickAt: lastLiveTickAtRef.current[symbol]
+          }
+        }))).filter(Boolean)
+
+      const executableCandidates = rankValidatedCandidates(candidates.filter(item =>
+        item.qualified && item.thamira?.qualified
+        && !getAdaptiveStrategyStatus(item.signal, now).blocked
+      ))
+      latestOpportunityRef.current = executableCandidates[0] || null
+      if (!executableCandidates.length) {
+        const scanState = candidates.length ? 'awaiting-qualified-setup' : 'building-live-evidence'
+        if (lastScanStatusRef.current !== scanState) {
+          addLog(candidates.length
+            ? 'Scanning 13 markets; no setup has cleared the evidence and contract checks yet.'
+            : 'Scanning 13 markets; live market evidence is still building.')
+          lastScanStatusRef.current = scanState
+        }
+      } else {
+        lastScanStatusRef.current = ''
+        // Research continues while a trade is open; execution is invoked only when
+        // the current trade lifecycle has no pending proposal, entry or contract.
+        if (!pendingProposalRef.current && !pendingEntryRef.current && !currentContract) {
+          executeTrade()
+        }
+      }
+    } catch (error) {
+      console.error('AutoD research cycle failed:', error)
+    } finally {
+      researchInFlightRef.current = false
+      if (isRunningRef.current) {
+        researchTimerRef.current = setTimeout(runResearchCycle, 500)
+      }
+    }
+  }
+
   const executeTrade = async () => {
     const socket = wsRef.current
     const config = configRef.current
-    // One opportunity may be validated/executed at a time. The market scan itself
-    // remains parallel across all subscribed volatility indices.
     if (!socket || socket.readyState !== WebSocket.OPEN || !isRunningRef.current
       || pendingProposalRef.current || pendingEntryRef.current || currentContract) return
-    const now = Date.now()
-    // Discover contract opportunities independently from market identity.
-    // All 13 subscribed market windows are evaluated concurrently; the resulting
-    // qualified opportunities are compared globally before choosing a venue.
-    // Historical ticks seed each window and live ticks continuously refresh it.
-    const candidates = (await Promise.all(MARKET_SYMBOLS
-      .filter(symbol => (contractUnavailableUntilRef.current[symbol] || 0) <= now
-        && isMarketFresh(symbol, now))
-      .map(async symbol => {
-        const ticks = tickHistoryRef.current[symbol] || []
-        const report = await evaluateStrategyEnsemble(ticks, {
-          tradeType: config.tradeType, subTradeType: config.subTradeType,
-          option: config.option, predictedDigit: Number(config.predictedDigit),
-          duration: config.durationValue, timeframeUnit: config.timeframeUnit, symbol,
-          pipSize: pipSizeBySymbolRef.current[symbol]
-        })
-        const candidate = report.candidate || report.watchCandidate
-        if (!candidate) return null
-        const selectedSignal = { symbol, tradeType: config.tradeType, subTradeType: config.subTradeType, option: config.option === 'Both' ? candidate.option : config.option, predictedDigit: Number(config.predictedDigit), duration: config.durationValue, timeframeUnit: config.timeframeUnit }
-        const prices = ticks.slice(-21)
-        const moves = prices.slice(1).map((value, index) => value - prices[index])
-        const atr = moves.reduce((sum, value) => sum + Math.abs(value), 0) / Math.max(1, moves.length)
-        const marketProfile = getMarketBehaviorProfile(symbol, now)
-        const thamira = assessCandidateConfidence({ candidate, report, marketProfile, signal: selectedSignal, ticks, pipSize: pipSizeBySymbolRef.current[symbol] })
-        return { symbol, ticks, atr, drift: ticks.at(-1) - ticks.at(-16), score: candidate.score,
-          edge: Number(candidate.evidence?.conservativeEdge ?? 0), marketProfile, thamira, signal: selectedSignal,
-          report, option: candidate.option, qualified: Boolean(report.candidate) }
-      }))).filter(Boolean)
-
-    const executableCandidates = rankValidatedCandidates(candidates.filter(item =>
-      item.qualified && item.thamira?.qualified && !getAdaptiveStrategyStatus(item.signal, now).blocked
-    ))
-    if (!executableCandidates.length) {
-      const scanState = candidates.length ? 'awaiting-qualified-setup' : 'building-live-evidence'
-      if (lastScanStatusRef.current !== scanState) {
-        addLog(candidates.length ? 'Scanning 13 markets; no setup has cleared the live contract checks yet.' : 'Scanning 13 markets; live evidence is still building.')
-        lastScanStatusRef.current = scanState
-      }
-      nextTradeTimer.current=setTimeout(()=>executeTrade(),1000)
-      return
-    }
-    lastScanStatusRef.current = ''
-    const best = executableCandidates[0]
+    const best = latestOpportunityRef.current
+    if (!best || Date.now() - best.researchedAt > 1500
+      || best.sourceTickAt !== lastLiveTickAtRef.current[best.symbol]) return
+    latestOpportunityRef.current = null
     const ticks = best.ticks, atr = best.atr, drift = best.drift, symbol = best.symbol
     const marketLabel = MARKET_LABEL_BY_SYMBOL[symbol] || symbol
     setSelectedMarket(marketLabel)
@@ -346,7 +386,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     const isDown = ['Fall','Lower','Down','Put','No Touch','Under','Odd','Differs'].includes(selectedOption)
     if (config.tradeType !== 'Digits' && config.tradeType !== 'Accumulators' && config.tradeType !== 'Touch & No Touch' && ((direction==='up' && isDown) || (direction==='down' && !isDown))) {
       addLog('Selected direction conflicts with current tick trend; no trade sent.')
-      nextTradeTimer.current = setTimeout(() => executeTrade(), 500)
+      nextTradeTimer.current = setTimeout(() => runResearchCycle(), 250)
       return
     }
 
@@ -359,20 +399,20 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
       if (!accountRisk.allowEntry) {
         if (accountRisk.balanceUnavailable) {
           addLog('⏳ Waiting for Deriv to confirm account balance before entry.')
-          nextTradeTimer.current = setTimeout(() => executeTrade(), 1000)
+          nextTradeTimer.current = setTimeout(() => runResearchCycle(), 1000)
           return
         }
         addLog(`🛡️ Account guard: ${accountRisk.message}. New entries stopped.`)
         isRunningRef.current = false; setIsRunning(false); return
       }
       const adaptiveStatus = getAdaptiveStrategyStatus(signal)
-      if (adaptiveStatus.blocked) { addLog(`🧠 Strategy recovery pause: this exact strategy is cooling down across all markets.`); nextTradeTimer.current = setTimeout(() => executeTrade(), Math.max(500, adaptiveStatus.blockedUntil - Date.now())); return }
+      if (adaptiveStatus.blocked) { addLog(`🧠 Strategy recovery pause: this exact strategy is cooling down across all markets.`); nextTradeTimer.current = setTimeout(() => runResearchCycle(), Math.max(500, adaptiveStatus.blockedUntil - Date.now())); return }
       const proposal = buildProposal(signal,sessionRef.current.stake,accountCurrencyRef.current)
       const reqId = Date.now()
       pendingProposalRef.current = {proposal,reqId}; pendingEntryRef.current = { ...signal, stake: sessionRef.current.stake }
       addLog(`🔎 Live setup ${selectedOption}; validating ${proposal.contract_type} with Deriv.`)
       socket.send(JSON.stringify({contracts_for:symbol,req_id:reqId}))
-    } catch (error) { addLog(`⛔ ${error.message}`); nextTradeTimer.current = setTimeout(() => executeTrade(), 3000) }
+    } catch (error) { addLog(`⛔ ${error.message}`); nextTradeTimer.current = setTimeout(() => runResearchCycle(), 1000) }
   }
 
   const handleContractResult = (profit) => {
@@ -406,14 +446,15 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     if (isRunningRef.current) { addLog(`P/L: ${session.pl.toFixed(2)} | Trades: ${session.totalTrades}`); nextTradeTimer.current=setTimeout(()=>executeTrade(),1000) }
   }
 
-  const startBot = () => { setValidationError(''); if (!ws || ws.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; recoveryLedgerRef.current=createRecoveryLedger(parseFloat(stake)||0.35); shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; historySeededRef.current=new Set(); pendingLiveTicksRef.current={}; lastLiveTickAtRef.current={}; resetMarketBehaviorProfiles(); MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); nextTradeTimer.current = setTimeout(() => { if (isRunningRef.current) executeTrade() }, 250) }
-  const stopBot = () => { setIsRunning(false); isRunningRef.current = false; if (nextTradeTimer.current) { clearTimeout(nextTradeTimer.current); nextTradeTimer.current = null }; addLog(`⏹️ AI stopped new entries; any open contract remains monitored until settlement.`) }
+  const startBot = () => { setValidationError(''); if (!ws || ws.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; recoveryLedgerRef.current=createRecoveryLedger(parseFloat(stake)||0.35); shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; historySeededRef.current=new Set(); pendingLiveTicksRef.current={}; lastLiveTickAtRef.current={}; latestOpportunityRef.current=null; researchInFlightRef.current=false; if(researchTimerRef.current) clearTimeout(researchTimerRef.current); resetMarketBehaviorProfiles(); MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); runResearchCycle() }
+  const stopBot = () => { setIsRunning(false); isRunningRef.current = false; if (nextTradeTimer.current) { clearTimeout(nextTradeTimer.current); nextTradeTimer.current = null }; if (researchTimerRef.current) { clearTimeout(researchTimerRef.current); researchTimerRef.current = null }; latestOpportunityRef.current = null; addLog(`⏹️ AI stopped new entries; any open contract remains monitored until settlement.`) }
   const resetBot = () => {
     if (isRunningRef.current || currentContract) return
     sessionRef.current = {totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake)||0.35,pl:0}
     recoveryLedgerRef.current = createRecoveryLedger(parseFloat(stake)||0.35)
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(parseFloat(stake)||0.35)
     autoExitRequestedRef.current.clear()
+    latestOpportunityRef.current = null
     setLogs([])
     try { localStorage.removeItem('mwathe:autod-ai-logs:v1') } catch {}
     shouldAutoScrollRef.current=true
