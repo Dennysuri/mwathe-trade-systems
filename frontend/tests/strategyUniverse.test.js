@@ -44,3 +44,17 @@ test('AUTO timeframe does not append a synthetic fixed-duration profile', () => 
   assert.ok(profiles.some(item => item.timeframeUnit === 'Minutes' && item.duration >= 1 && item.duration <= 59));
   assert.ok(profiles.some(item => item.timeframeUnit === 'Hours' && item.duration >= 1 && item.duration <= 23));
 });
+
+test('selected strategy lookup enforces the exact timeframe and option and prefers executable signals', () => {
+  const rows = [
+    { profile: { tradeType: 'Ups & Downs', subTradeType: 'Rise/Fall', timeframeUnit: 'Seconds', duration: 15 }, signal: { option: 'Fall' }, qualified: true },
+    { profile: { tradeType: 'Ups & Downs', subTradeType: 'Rise/Fall', timeframeUnit: 'Seconds', duration: 30 }, signal: { option: 'Rise' }, qualified: false },
+    { profile: { tradeType: 'Ups & Downs', subTradeType: 'Rise/Fall', timeframeUnit: 'Seconds', duration: 30 }, signal: { option: 'Rise' }, qualified: true },
+    { profile: { tradeType: 'Ups & Downs', subTradeType: 'Rise/Fall', timeframeUnit: 'Seconds', duration: 30 }, signal: { option: 'Fall' }, qualified: true }
+  ];
+  const selected = findSelectedStrategyOpportunity(rows, {
+    tradeType: 'Ups & Downs', subTradeType: 'Rise/Fall',
+    timeframeUnit: 'Seconds', duration: 30, option: 'Fall'
+  });
+  assert.equal(selected, rows[3]);
+});
