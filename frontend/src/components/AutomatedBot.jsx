@@ -232,6 +232,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
     return () => {
       connectionActiveRef.current = false
       connectionAttemptRef.current = false
+      isRunningRef.current = false
+      setIsRunning(false)
       accountBalanceRef.current = null
       if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() }
       if (pingIntervalRef.current) { clearInterval(pingIntervalRef.current); pingIntervalRef.current = null }
