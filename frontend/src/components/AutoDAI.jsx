@@ -78,7 +78,8 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const lastScanStatusRef = useRef('')
   const lastCalibrationBlockRef = useRef({})
   const researchTimerRef = useRef(null)
-  const researchInFlightRef = useRef(false)
+  const researchGenerationRef = useRef(0)
+  const researchInFlightRef = useRef(null)
   const latestOpportunityRef = useRef(null)
   const sessionRef = useRef({totalTrades:0,wins:0,losses:0,lossStreak:0,stake:0.35,pl:0})
   const recoveryLedgerRef = useRef(createRecoveryLedger(0.35))
@@ -286,11 +287,12 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   // Market research runs independently of proposal validation and contract settlement.
   // This keeps all fresh market windows under continuous review while only one contract
   // at a time is allowed to proceed through the execution pipeline.
-  const runResearchCycle = async () => {
+  const runResearchCycle = async (generation = researchGenerationRef.current) => {
+    if (generation !== researchGenerationRef.current) return
     const socket = wsRef.current
     if (!socket || socket.readyState !== WebSocket.OPEN || !isRunningRef.current) return
-    if (researchInFlightRef.current) return
-    researchInFlightRef.current = true
+    if (researchInFlightRef.current === generation) return
+    researchInFlightRef.current = generation
     try {
       const config = configRef.current
       const now = Date.now()
@@ -330,6 +332,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
           }
         }))).filter(Boolean)
 
+      if (generation !== researchGenerationRef.current || !isRunningRef.current) return
       const executableCandidates = rankValidatedCandidates(candidates.filter(item =>
         item.qualified && item.thamira?.qualified
         && !getAdaptiveStrategyStatus(item.signal, now).blocked
@@ -354,9 +357,9 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     } catch (error) {
       console.error('AutoD research cycle failed:', error)
     } finally {
-      researchInFlightRef.current = false
-      if (isRunningRef.current) {
-        researchTimerRef.current = setTimeout(runResearchCycle, 500)
+      if (researchInFlightRef.current === generation) researchInFlightRef.current = null
+      if (isRunningRef.current && generation === researchGenerationRef.current) {
+        researchTimerRef.current = setTimeout(() => runResearchCycle(generation), 500)
       }
     }
   }
@@ -446,8 +449,8 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     if (isRunningRef.current) { addLog(`P/L: ${session.pl.toFixed(2)} | Trades: ${session.totalTrades}`); nextTradeTimer.current=setTimeout(()=>executeTrade(),1000) }
   }
 
-  const startBot = () => { setValidationError(''); if (!ws || ws.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; recoveryLedgerRef.current=createRecoveryLedger(parseFloat(stake)||0.35); shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; historySeededRef.current=new Set(); pendingLiveTicksRef.current={}; lastLiveTickAtRef.current={}; latestOpportunityRef.current=null; researchInFlightRef.current=false; if(researchTimerRef.current) clearTimeout(researchTimerRef.current); resetMarketBehaviorProfiles(); MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); runResearchCycle() }
-  const stopBot = () => { setIsRunning(false); isRunningRef.current = false; if (nextTradeTimer.current) { clearTimeout(nextTradeTimer.current); nextTradeTimer.current = null }; if (researchTimerRef.current) { clearTimeout(researchTimerRef.current); researchTimerRef.current = null }; latestOpportunityRef.current = null; addLog(`⏹️ AI stopped new entries; any open contract remains monitored until settlement.`) }
+  const startBot = () => { setValidationError(''); if (!ws || ws.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; recoveryLedgerRef.current=createRecoveryLedger(parseFloat(stake)||0.35); shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; historySeededRef.current=new Set(); pendingLiveTicksRef.current={}; lastLiveTickAtRef.current={}; latestOpportunityRef.current=null; researchGenerationRef.current += 1; researchInFlightRef.current=null; if(researchTimerRef.current) clearTimeout(researchTimerRef.current); resetMarketBehaviorProfiles(); MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); runResearchCycle() }
+  const stopBot = () => { setIsRunning(false); isRunningRef.current = false; researchGenerationRef.current += 1; if (nextTradeTimer.current) { clearTimeout(nextTradeTimer.current); nextTradeTimer.current = null }; if (researchTimerRef.current) { clearTimeout(researchTimerRef.current); researchTimerRef.current = null }; latestOpportunityRef.current = null; addLog(`⏹️ AI stopped new entries; any open contract remains monitored until settlement.`) }
   const resetBot = () => {
     if (isRunningRef.current || currentContract) return
     sessionRef.current = {totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake)||0.35,pl:0}
