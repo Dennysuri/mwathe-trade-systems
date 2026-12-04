@@ -113,6 +113,8 @@ export default function TradingPage() {
     const targetType = accountType === 'demo' ? 'real' : 'demo'
     const targetAccount = accounts.find(acc => acc.type === targetType)
     if (targetAccount) {
+      setIsAnalyzing(false)
+      setProgress(0)
       setAccountId(targetAccount.id)
       setAccountType(targetAccount.type)
       connectToAccount(targetAccount.id, localStorage.getItem('deriv_access_token'))
