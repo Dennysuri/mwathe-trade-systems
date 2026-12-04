@@ -110,6 +110,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const signalsRef = useRef(signals)
   const consumedSignalsRef = useRef(new Set())
   useEffect(() => { signalsRef.current = signals }, [signals])
+  useEffect(() => { const rule=TIMEFRAME_RULES[tradeType]; if(rule && !rule.units.includes(timeframeUnit)){const unit=rule.defaultUnit;setTimeframeUnit(unit);setDurationValue(rule.ranges[unit][0])} }, [tradeType])
 
   const addLog = (msg, silent = false) => {
     if (silent) return
