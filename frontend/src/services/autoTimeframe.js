@@ -14,9 +14,6 @@ export function resolveAutoContractTiming({ tradeType, subTradeType } = {}) {
     return { timeframeMode: 'Auto', timeframeUnit: 'Minutes', duration: 1,
       expiryEpoch: Math.floor(Date.now() / 1000) + 60 };
   }
-  if (tradeType === 'Touch & No Touch' || (tradeType === 'Ups & Downs' && subTradeType === 'Higher/Lower') || tradeType === 'Turbos') {
-    return { timeframeMode: 'Auto', timeframeUnit: 'Ticks', duration: 5, expiryEpoch: null };
-  }
   if (tradeType === 'Accumulators') {
     // Deriv accumulator contracts have a 10-tick minimum in this app's contract rules.
     return { timeframeMode: 'Auto', timeframeUnit: 'Ticks', duration: 10, expiryEpoch: null };
