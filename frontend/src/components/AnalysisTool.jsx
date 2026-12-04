@@ -222,6 +222,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
   },[token,accountId])
   const handleStart=()=>{
     setValidationError('')
+    if(!balanceReady){setValidationError('Waiting for the selected account balance to be confirmed.');return}
     if(!token||!accountId){setValidationError('Connect a Deriv account before starting selected-strategy validation.');return}
     if(tradeType==='Digits'&&(!Number.isInteger(Number(predictedDigit))||predictedDigit===''||Number(predictedDigit)<0||Number(predictedDigit)>9)){setValidationError('Enter a whole-number target digit from 0 to 9.');return}
     if(!wsRef.current||wsRef.current.readyState!==WebSocket.OPEN){setValidationError('The continuous Deriv feed is not connected yet. Wait for live market data.');return}
