@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, Activity } from 'lucide-react'
-import { buildProposal, isFreshSignal, boundedNextStake, VOLATILITY_MARKETS } from '../services/tradingCore'
+import { buildProposal, isFreshSignal, calculateDennyRecoveryStake, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
@@ -68,7 +68,7 @@ const analyzePriceTrade = (tickHistory) => {
   return { confidence: Math.min(confidence, 99), signal, reasons }
 }
 
-export default function DennyBots({ token, accountId, currency = 'USD', onBalanceUpdate, signals = [], connectedMode = false, onConnectedModeChange = () => {}, analysisRunning = false, onAnalysisStop = () => {} }) {
+export default function DennyBots({ token, accountId, currency = 'USD', balanceReady = false, onBalanceUpdate, signals = [], connectedMode = false, onConnectedModeChange = () => {}, analysisRunning = false, onAnalysisStop = () => {} }) {
   const [selectedMarket, setSelectedMarket] = useState('Volatility 100 (1s) Index')
   const [tradeType, setTradeType] = useState('Digits')
   const [subTradeType, setSubTradeType] = useState('Over/Under')
@@ -127,14 +127,16 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   useEffect(() => { if (!isRunning) { const s = parseFloat(stake) || 1.00; setCurrentStake(s); currentStakeRef.current = s } }, [stake, isRunning])
 
   useEffect(() => {
-    if (!token || !accountId) return
+    let disposed = false
+    if (!token || !accountId) return undefined
     const connectWS = async () => {
       try {
         const response = await fetch(`https://api.derivws.com/trading/v1/options/accounts/${accountId}/otp`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } })
         const data = await response.json()
+        if (disposed) return
         const wsUrl = data.data?.url
         if (!wsUrl) throw new Error('No WebSocket URL')
-        if (wsRef.current) wsRef.current.close()
+        if (wsRef.current) { const previous = wsRef.current; wsRef.current = null; previous.close() }
         const ws = new WebSocket(wsUrl)
         wsRef.current = ws
         ws.onopen = () => { 
@@ -143,6 +145,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
           ws.send(JSON.stringify({ ticks_history: SYMBOL_MAP[selectedMarket], count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqIdRef.current++ }))
         }
         ws.onmessage = (event) => {
+          if (disposed || wsRef.current !== ws) return
           try {
             const msg = JSON.parse(event.data)
             if (msg.msg_type === 'history' && msg.history?.prices) { tickHistoryRef.current = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500); if (msg.subscription?.id) tickSubscriptionRef.current = msg.subscription.id }
@@ -150,12 +153,12 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
             if (msg.msg_type === 'balance' && onBalanceUpdate) onBalanceUpdate(parseFloat(msg.balance.balance))
           } catch (e) {}
         }
-        ws.onerror = () => addLog('❌ WS Error')
-        ws.onclose = () => addLog('🔌 Disconnected')
+        ws.onerror = () => { if (!disposed && wsRef.current === ws) addLog('❌ WS Error') }
+        ws.onclose = () => { if (!disposed && wsRef.current === ws) { wsRef.current = null; addLog('🔌 Disconnected') } }
       } catch (err) { addLog(` Connection failed`) }
     }
     connectWS()
-    return () => { if (wsRef.current) wsRef.current.close() }
+    return () => { disposed = true; isRunningRef.current = false; setIsRunning(false); if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() } }
   }, [token, accountId])
 
   const wsRequest = (request) => {
@@ -281,20 +284,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
           setConfidenceScore(analysis.confidence)
           addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
 
-          const minConf = Math.max(parseFloat(minConfidence) || 70, consecutiveLossesRef.current >= 2 ? 82 : 0)
-          let waitTime = 0
-
-          // Wait silently for up to 20 seconds for a better setup
-          while (analysis.confidence < minConf && waitTime < 20000 && isRunningRef.current) {
-            addLog(`⏳ Waiting for stronger setup... (${analysis.confidence}%)`, true)
-            await new Promise(r => setTimeout(r, 5000))
-            waitTime += 5000
-
-            if (tradeType === 'Digits') analysis = analyzeDigitTrade(tickHistoryRef.current, predictedDigit, option, subTradeType)
-            else analysis = analyzePriceTrade(tickHistoryRef.current)
-            setConfidenceScore(analysis.confidence)
-          }
-
+          const minConf = Math.max(parseFloat(minConfidence) || 70, (consecutiveLossesRef.current >= 1 || sessionPLRef.current < -0.005) ? (tradeType === 'Digits' ? 82 : 80) : 0)
           if (analysis.confidence < minConf) {
             addLog(`⏸️ Setup score ${analysis.confidence} below threshold ${minConf}. No trade.`)
             await new Promise(r => setTimeout(r, 1500))
@@ -309,7 +299,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         let proposalReq
         let executionSignal = null
         if (connectedMode) {
-          const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id) && (consecutiveLossesRef.current < 2 || Number(item.setupScore || item.confidence || 0) >= 82))
+          const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id) && ((consecutiveLossesRef.current < 1 && sessionPLRef.current >= -0.005) || Number(item.setupScore || item.confidence || 0) >= 82))
           if (!signal) { await new Promise(r => setTimeout(r, 1000)); continue }
           consumedSignalsRef.current.add(signal.id)
           executionSignal = signal
@@ -365,17 +355,25 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         if (isWin) {
           winsRef.current += 1
           consecutiveLossesRef.current = 0
-          currentStakeRef.current = parseFloat(stake)
-          addLog(`✅ WON +$${profit.toFixed(2)} | Stake reset`)
         } else {
           lossesRef.current += 1
           consecutiveLossesRef.current += 1
-          const martingale = parseFloat(martingaleFactor) || 1.5
-          currentStakeRef.current = consecutiveLossesRef.current >= 2
-            ? roundStake(parseFloat(stake))
-            : boundedNextStake(stake, currentStakeRef.current, Math.min(martingale, 1.25), consecutiveLossesRef.current)
-          addLog(`❌ LOST -${profit.toFixed(2)} | Conservative recovery stake: ${currentStakeRef.current.toFixed(2)}`)
-          if (consecutiveLossesRef.current >= 2) addLog('⚠️ Loss streak: entering bounded recovery assessment. New entries remain subject to session stop-loss and 3x stake cap.')
+        }
+        const recovery = calculateDennyRecoveryStake({
+          baseStake: stake,
+          currentStake: currentStakeRef.current,
+          martingaleFactor,
+          sessionPL: sessionPLRef.current,
+          profit,
+          maxMultiplier: 3
+        })
+        currentStakeRef.current = recovery.nextStake
+        if (isWin && recovery.recovered) {
+          addLog(`✅ WON +$${profit.toFixed(2)} | Cumulative recovery cleared; base stake restored`)
+        } else if (isWin) {
+          addLog(`✅ WON +$${profit.toFixed(2)} | Recovery continues; deficit $${recovery.recoveryDeficit.toFixed(2)}; stake retained $${currentStakeRef.current.toFixed(2)}`)
+        } else {
+          addLog(`❌ LOST -$${Math.abs(profit).toFixed(2)} | Next recovery stake $${currentStakeRef.current.toFixed(2)} (${Math.max(1,parseFloat(martingaleFactor)||1.5).toFixed(2)}x; cap $${recovery.cap.toFixed(2)})`)
         }
 
         setTotalTrades(totalTradesRef.current)
@@ -389,10 +387,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         if (sessionPLRef.current <= -parseFloat(stopLoss)) { addLog(` STOP LOSS HIT! $${sessionPLRef.current.toFixed(2)}`); setIsRunning(false); isRunningRef.current = false; break }
 
         addLog(`📊 P/L: ${sessionPLRef.current.toFixed(2)} | Trades: ${totalTradesRef.current}`)
-        if (consecutiveLossesRef.current >= 4) {
-          addLog('🛑 Four consecutive losses: automatic safety stop. Review the strategy before restarting.')
-          isRunningRef.current = false; setIsRunning(false); break
-        }
         const cooldownMs = consecutiveLossesRef.current >= 3 ? 90000 : consecutiveLossesRef.current >= 2 ? 45000 : consecutiveLossesRef.current === 1 ? 15000 : 5000
         addLog(`🧊 Entry cooldown: ${Math.round(cooldownMs / 1000)}s before the next independent setup check.`)
         await new Promise(r => setTimeout(r, cooldownMs))
@@ -406,6 +400,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
 
   const startBot = () => {
     setValidationError('')
+    if (!balanceReady) { setValidationError('Waiting for the selected account balance to be confirmed.'); return }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }
     isRunningRef.current = true
     setIsRunning(true)

@@ -59,6 +59,21 @@ export function isFreshSignal(signal, now=Date.now()) {
   return Boolean(signal?.id && signal?.symbol && ts>0 && now-ts>=0 && now-ts<=15000 && signal.option!=='Both' && signal.source==='analysis-tool-live');
 }
 
+// Denny Bots recovery progression: retain recovery stake through partial wins,
+ // compound the configured multiplier after each loss, and reset only when
+ // cumulative session P/L has recovered to non-negative. The existing 3x cap
+ // remains the hard stake ceiling; configured session stop-loss remains authoritative.
+export function calculateDennyRecoveryStake({ baseStake, currentStake, martingaleFactor = 1.5, sessionPL = 0, profit = 0, maxMultiplier = 3 } = {}) {
+  const base = Math.max(0.01, Number(baseStake) || 0.01);
+  const current = Math.max(base, Number(currentStake) || base);
+  const factor = Math.max(1, Number(martingaleFactor) || 1.5);
+  const cap = Math.round(base * Math.max(1, Number(maxMultiplier) || 3) * 100) / 100;
+  const deficit = Math.max(0, -(Number(sessionPL) || 0));
+  if (deficit <= 0.005) return { nextStake: base, recoveryDeficit: 0, recovered: true, cap };
+  if (Number(profit) > 0) return { nextStake: Math.min(cap, current), recoveryDeficit: deficit, recovered: false, cap };
+  return { nextStake: Math.min(cap, Math.round(current * factor * 100) / 100), recoveryDeficit: deficit, recovered: false, cap };
+}
+
 export function boundedNextStake(baseStake,currentStake,martingaleFactor,lossesInRow=0,maxMultiplier=3) {
   const base=Math.max(0,Number(baseStake)||0);
   if (!base || lossesInRow>=5) return base;

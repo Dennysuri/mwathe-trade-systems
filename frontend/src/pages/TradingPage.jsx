@@ -21,7 +21,10 @@ export default function TradingPage() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [activeSection, setActiveSection] = useState('analysis')
   const [visitedSections, setVisitedSections] = useState(['analysis'])
-  const [balance, setBalance] = useState(0)
+  const [balance, setBalance] = useState(null)
+  const [balanceReady, setBalanceReady] = useState(false)
+  const accountSocketRef = useRef(null)
+  const accountConnectionGenerationRef = useRef(0)
   const [currency, setCurrency] = useState('USD')
   const [accountType, setAccountType] = useState('real')
   const [accountId, setAccountId] = useState('')
@@ -43,7 +46,10 @@ export default function TradingPage() {
   }
 
   const connectToAccount = async (accId, token) => {
-    if (!accId) return
+    if (!accId || !token) return
+    const generation = ++accountConnectionGenerationRef.current
+    if (accountSocketRef.current) { accountSocketRef.current.onclose = null; accountSocketRef.current.close(); accountSocketRef.current = null }
+    setBalance(null); setBalanceReady(false); setIsConnected(false)
     try {
       const response = await fetch(`https://api.derivws.com/trading/v1/options/accounts/${accId}/otp`, {
         method: 'POST',
@@ -51,24 +57,26 @@ export default function TradingPage() {
       })
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       const data = await response.json()
+      if (generation !== accountConnectionGenerationRef.current) return
       const wsUrl = data.data?.url
       if (!wsUrl) throw new Error('No WebSocket URL')
-
       const websocket = new WebSocket(wsUrl)
-      websocket.onopen = () => websocket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }))
+      accountSocketRef.current = websocket
+      websocket.onopen = () => { if (generation !== accountConnectionGenerationRef.current || accountSocketRef.current !== websocket) { websocket.close(); return }; websocket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: generation })) }
       websocket.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data)
-          if (msg.msg_type === 'balance') {
-            setBalance(parseFloat(msg.balance.balance))
-            setCurrency(msg.balance.currency)
-            setIsConnected(true)
+          if (generation !== accountConnectionGenerationRef.current || accountSocketRef.current !== websocket) return
+          if (msg.msg_type === 'balance' && msg.balance?.balance !== undefined) {
+            const nextBalance = Number(msg.balance.balance)
+            if (!Number.isFinite(nextBalance) || nextBalance < 0) return
+            setBalance(nextBalance); setCurrency(msg.balance.currency || 'USD'); setBalanceReady(true); setIsConnected(true)
           }
         } catch (e) { console.error('Parse error:', e) }
       }
-      websocket.onerror = () => setIsConnected(false)
-      websocket.onclose = () => setIsConnected(false)
-    } catch (error) { console.error('Connection error:', error) }
+      websocket.onerror = () => { if (generation === accountConnectionGenerationRef.current) { setIsConnected(false); setBalanceReady(false) } }
+      websocket.onclose = () => { if (generation === accountConnectionGenerationRef.current) { setIsConnected(false); setBalanceReady(false); accountSocketRef.current = null } }
+    } catch (error) { if (generation === accountConnectionGenerationRef.current) { setIsConnected(false); setBalanceReady(false); setBalance(null) }; console.error('Connection error:', error) }
   }
 
   useEffect(() => {
@@ -105,6 +113,8 @@ export default function TradingPage() {
     const targetType = accountType === 'demo' ? 'real' : 'demo'
     const targetAccount = accounts.find(acc => acc.type === targetType)
     if (targetAccount) {
+      setIsAnalyzing(false)
+      setProgress(0)
       setAccountId(targetAccount.id)
       setAccountType(targetAccount.type)
       connectToAccount(targetAccount.id, localStorage.getItem('deriv_access_token'))
@@ -113,9 +123,9 @@ export default function TradingPage() {
 
   const handleSignalGenerated = (signal) => { setSignals(prev => prev.some(item => item.id === signal.id) ? prev : [signal, ...prev].slice(0, 100)) }
   const handleResetSignals = () => { setSignals([]) }
-  const handleBalanceUpdate = (newBalance) => { setBalance(newBalance) }
+  const handleBalanceUpdate = (newBalance, sourceAccountId) => { if (sourceAccountId !== accountId || !balanceReady || !Number.isFinite(Number(newBalance))) return; setBalance(Number(newBalance)) }
 
-  useEffect(() => { return () => { if (intervalRef.current) clearInterval(intervalRef.current) } }, [])
+  useEffect(() => { return () => { accountConnectionGenerationRef.current += 1; if (accountSocketRef.current) accountSocketRef.current.close(); if (intervalRef.current) clearInterval(intervalRef.current) } }, [])
   const token = localStorage.getItem('deriv_access_token')
 
   const renderSection = () => {
@@ -153,15 +163,15 @@ export default function TradingPage() {
           </button>
           <div className="text-right">
             <p className="text-gray-400 text-[10px]">Balance</p>
-            <p className="text-green-400 font-bold font-mono text-xs">{currency} {balance.toFixed(2)}</p>
+            <p className="text-green-400 font-bold font-mono text-xs">{currency} {balance === null ? '—' : balance.toFixed(2)}</p>
           </div>
         </div>
       </div>
       <div className="flex-1 min-h-0 overflow-hidden relative">
-        <div className={activeSection === 'analysis' ? 'h-full' : 'hidden'}><AnalysisTool isAnalyzing={isAnalyzing} setIsAnalyzing={setIsAnalyzing} progress={progress} setProgress={setProgress} aiLogs={aiLogs} setAiLogs={setAiLogs} finalSignal={finalSignal} setFinalSignal={setFinalSignal} intervalRef={intervalRef} onSignalGenerated={handleSignalGenerated} token={token} accountId={accountId} currency={currency} /></div>
-        {visitedSections.includes('denny') && <div className={activeSection === 'denny' ? 'h-full' : 'hidden'}><DennyBots token={token} accountId={accountId} currency={currency} onBalanceUpdate={handleBalanceUpdate} signals={signals} connectedMode={dennyAnalysisConnected} onConnectedModeChange={setDennyAnalysisConnected} analysisRunning={isAnalyzing} onAnalysisStop={() => setIsAnalyzing(false)} /></div>}
-        {visitedSections.includes('automated') && <div className={activeSection === 'automated' ? 'h-full' : 'hidden'}><AutomatedBot token={token} accountId={accountId} accountType={accountType} onBalanceUpdate={handleBalanceUpdate} /></div>}
-        {visitedSections.includes('autod') && <div className={activeSection === 'autod' ? 'h-full' : 'hidden'}><AutoDAI token={token} accountId={accountId} onBalanceUpdate={handleBalanceUpdate} /></div>}
+        <div className={activeSection === 'analysis' ? 'h-full' : 'hidden'}><AnalysisTool balanceReady={balanceReady} isAnalyzing={isAnalyzing} setIsAnalyzing={setIsAnalyzing} progress={progress} setProgress={setProgress} aiLogs={aiLogs} setAiLogs={setAiLogs} finalSignal={finalSignal} setFinalSignal={setFinalSignal} intervalRef={intervalRef} onSignalGenerated={handleSignalGenerated} token={token} accountId={accountId} currency={currency} /></div>
+        {visitedSections.includes('denny') && <div className={activeSection === 'denny' ? 'h-full' : 'hidden'}><DennyBots token={token} accountId={accountId} currency={currency} balanceReady={balanceReady} onBalanceUpdate={(value) => handleBalanceUpdate(value, accountId)} signals={signals} connectedMode={dennyAnalysisConnected} onConnectedModeChange={setDennyAnalysisConnected} analysisRunning={isAnalyzing} onAnalysisStop={() => setIsAnalyzing(false)} /></div>}
+        {visitedSections.includes('automated') && <div className={activeSection === 'automated' ? 'h-full' : 'hidden'}><AutomatedBot token={token} accountId={accountId} accountType={accountType} balanceReady={balanceReady} onBalanceUpdate={(value) => handleBalanceUpdate(value, accountId)} /></div>}
+        {visitedSections.includes('autod') && <div className={activeSection === 'autod' ? 'h-full' : 'hidden'}><AutoDAI token={token} accountId={accountId} balanceReady={balanceReady} onBalanceUpdate={(value) => handleBalanceUpdate(value, accountId)} /></div>}
         <AnimatePresence mode="wait">
           <motion.div key={activeSection} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.2 }} className="h-full">
             {renderSection()}
