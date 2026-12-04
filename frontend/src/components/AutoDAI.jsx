@@ -8,6 +8,7 @@ import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome }
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { seedMarketHistory, recordMarketTick, getMarketBehaviorProfile, isMarketFresh } from '../services/marketBehaviorIntelligence'
+import { assessCandidateConfidence, rankValidatedCandidates } from '../services/candidateDecisionIntelligence'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -281,15 +282,17 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
         const prices = ticks.slice(-21)
         const moves = prices.slice(1).map((value, index) => value - prices[index])
         const atr = moves.reduce((sum, value) => sum + Math.abs(value), 0) / Math.max(1, moves.length)
+        const marketProfile = getMarketBehaviorProfile(symbol, now)
+        const thamira = assessCandidateConfidence({ candidate, report, marketProfile })
         return { symbol, ticks, atr, drift: ticks.at(-1) - ticks.at(-16), score: candidate.score,
-          edge: Number(candidate.evidence?.conservativeEdge ?? 0), marketProfile: getMarketBehaviorProfile(symbol, now),
+          edge: Number(candidate.evidence?.conservativeEdge ?? 0), marketProfile, thamira,
           report, option: candidate.option, qualified: Boolean(report.candidate) }
-      }))).filter(Boolean).sort((a,b) => (b.edge - a.edge) || (b.score - a.score))
+      }))).filter(Boolean)
 
-    const executableCandidates = candidates.filter(item => {
+    const executableCandidates = rankValidatedCandidates(candidates.filter(item => {
       const selectedSignal = { symbol: item.symbol, tradeType: config.tradeType, subTradeType: config.subTradeType, option: config.option === 'Both' ? item.option : config.option, predictedDigit: Number(config.predictedDigit), duration: config.durationValue, timeframeUnit: config.timeframeUnit }
-      return item.qualified && !getAdaptiveStrategyStatus(selectedSignal, now).blocked
-    })
+      return item.qualified && item.thamira?.qualified && !getAdaptiveStrategyStatus(selectedSignal, now).blocked
+    }))
     if (!executableCandidates.length) {
       const scanState = candidates.length ? 'awaiting-qualified-setup' : 'building-live-evidence'
       if (lastScanStatusRef.current !== scanState) {
@@ -304,7 +307,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     const ticks = best.ticks, atr = best.atr, drift = best.drift, symbol = best.symbol
     const marketLabel = MARKET_LABEL_BY_SYMBOL[symbol] || symbol
     setSelectedMarket(marketLabel)
-    addLog(`Thamira selected ${marketLabel} (${symbol}); exact-profile edge ${(best.edge * 100).toFixed(1)} points; observed tick pace ${best.marketProfile.ticksPerMinute === null ? 'building' : best.marketProfile.ticksPerMinute.toFixed(1) + '/min'}; families: ${best.report.candidate.supportingFamilies.join(', ')}.`)
+    addLog(`Thamira selected ${marketLabel} (${symbol}); validation confidence ${best.thamira.confidenceIndex}/100 (not a win probability); conservative edge ${(best.edge * 100).toFixed(1)} points; setup rank ${best.score}; evidence: ${best.report.candidate.supportingFamilies.join(', ')}.`)
     const direction = drift > 0 ? 'up' : drift < 0 ? 'down' : 'flat'
     let selectedOption = config.option === 'Both' ? best.option : config.option
     const target = config.subTradeType === 'Over/Under' ? Math.max(1, Math.min(8, Number(config.predictedDigit) || 5)) : Math.max(0, Math.min(9, Number(config.predictedDigit) || 0))
