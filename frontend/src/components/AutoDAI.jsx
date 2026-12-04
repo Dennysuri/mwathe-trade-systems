@@ -261,11 +261,15 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const executeTrade = async () => {
     const socket = wsRef.current
     const config = configRef.current
-    if (!socket || socket.readyState !== WebSocket.OPEN || !isRunningRef.current) return
+    // One opportunity may be validated/executed at a time. The market scan itself
+    // remains parallel across all subscribed volatility indices.
+    if (!socket || socket.readyState !== WebSocket.OPEN || !isRunningRef.current
+      || pendingProposalRef.current || pendingEntryRef.current || currentContract) return
     const now = Date.now()
-    // Thamira evaluates the same contract-specific strategy ensemble on every
-    // live market. Historical ticks seed the model; current subscribed ticks keep
-    // each market window fresh. Relative scores rank markets, not win probabilities.
+    // Discover contract opportunities independently from market identity.
+    // All 13 subscribed market windows are evaluated concurrently; the resulting
+    // qualified opportunities are compared globally before choosing a venue.
+    // Historical ticks seed each window and live ticks continuously refresh it.
     const candidates = (await Promise.all(MARKET_SYMBOLS
       .filter(symbol => (contractUnavailableUntilRef.current[symbol] || 0) <= now
         && isMarketFresh(symbol, now))
@@ -307,10 +311,16 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     const ticks = best.ticks, atr = best.atr, drift = best.drift, symbol = best.symbol
     const marketLabel = MARKET_LABEL_BY_SYMBOL[symbol] || symbol
     setSelectedMarket(marketLabel)
-    addLog(`Thamira selected ${marketLabel} (${symbol}); validation confidence ${best.thamira.confidenceIndex}/100 (not a win probability); conservative edge ${(best.edge * 100).toFixed(1)} points; setup rank ${best.score}; evidence: ${best.report.candidate.supportingFamilies.join(', ')}.`)
     const direction = drift > 0 ? 'up' : drift < 0 ? 'down' : 'flat'
-    let selectedOption = config.option === 'Both' ? best.option : config.option
+    const selectedOption = config.option === 'Both' ? best.option : config.option
     const target = config.subTradeType === 'Over/Under' ? Math.max(1, Math.min(8, Number(config.predictedDigit) || 5)) : Math.max(0, Math.min(9, Number(config.predictedDigit) || 0))
+    const contractType = config.subTradeType === 'Over/Under'
+      ? (selectedOption === 'Over' ? 'DIGITOVER' : 'DIGITUNDER')
+      : config.subTradeType === 'Matches/Differs'
+        ? (selectedOption === 'Matches' ? 'DIGITMATCH' : 'DIGITDIFF')
+        : (selectedOption === 'Even' ? 'DIGITEVEN' : 'DIGITODD')
+    const opportunityLabel = `${contractType} ${config.subTradeType === 'Even/Odd' ? '' : `barrier ${target} `}${selectedOption}`.trim()
+    addLog(`Opportunity selected: ${opportunityLabel} | ${marketLabel} (${symbol}) | validation index ${best.thamira.confidenceIndex}/100 (not a win probability) | conservative edge ${(best.edge * 100).toFixed(1)} points | setup rank ${best.score}.`)
     const isDown = ['Fall','Lower','Down','Put','No Touch','Under','Odd','Differs'].includes(selectedOption)
     if (config.tradeType !== 'Digits' && config.tradeType !== 'Accumulators' && config.tradeType !== 'Touch & No Touch' && ((direction==='up' && isDown) || (direction==='down' && !isDown))) {
       addLog('Selected direction conflicts with current tick trend; no trade sent.')
