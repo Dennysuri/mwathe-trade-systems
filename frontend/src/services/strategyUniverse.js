@@ -23,7 +23,7 @@ const STRATEGY_DEFINITIONS = [
   ...[15, 30, 59].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Seconds', duration })),
   ...[1, 30, 59].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Minutes', duration })),
   ...[1, 12, 23].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Hours', duration }))
-];;
+];
 
 export function buildStrategyProfiles(selectedConfig = {}) {
   const profiles = STRATEGY_DEFINITIONS.map(definition => {
