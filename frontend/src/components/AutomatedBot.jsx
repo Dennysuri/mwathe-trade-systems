@@ -379,17 +379,22 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
       onMarketDiagnostics: setResearchDiagnostics,
       onResearchCycle: setResearchCycle
     })
-    // AUTO compares every available duration profile for the selected contract family.
-    // The best qualified timeframe is chosen internally; no duration is user-selected.
+    // Execution must use the exact user-selected contract family, unit and value.
+    // The research ladder may compare other durations, but those are never executable
+    // when the user has selected a specific timeframe.
     const now = Date.now()
     const freshMarketCount = markets.filter(m => m.lastLiveAt && now - m.lastLiveAt >= 0 && now - m.lastLiveAt <= 5000 && Number(m.liveTicks) >= 1 && (m.livePrices || []).length >= 1).length
     setResearchMarketCount(freshMarketCount)
     if (universe[0]) { setBestMarket(universe[0].marketName); setConfluenceScore(universe[0].score) }
     const eligible = universe.filter(item => {
-      return item.profile.tradeType === selectedConfig.tradeType
-      && item.profile.subTradeType === (selectedConfig.subTradeType || '')
-      && item.qualified === true
-
+      const profile = item.profile
+      const exactTimeframe = profile.timeframeUnit === selectedConfig.timeframeUnit
+        && Number(profile.duration) === Number(selectedConfig.duration)
+      const exactOption = !selectedConfig.option || selectedConfig.option === 'Both'
+        || item.signal?.option === selectedConfig.option
+      return profile.tradeType === selectedConfig.tradeType
+        && profile.subTradeType === (selectedConfig.subTradeType || '')
+        && exactTimeframe && exactOption && item.qualified === true
     })
     latestResearchRef.current = { updatedAt: now, candidates: eligible, marketCount: freshMarketCount }
     return eligible
