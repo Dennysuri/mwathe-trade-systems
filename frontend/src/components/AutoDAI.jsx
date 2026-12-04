@@ -286,7 +286,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
       } catch (err) { if (!disposed) addLog(`❌ Connection failed`) }
     }
     connectWS()
-    return () => { disposed = true; accountBalanceRef.current = null; if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() } }
+    return () => { disposed = true; isRunningRef.current = false; setIsRunning(false); researchGenerationRef.current += 1; if (nextTradeTimer.current) { clearTimeout(nextTradeTimer.current); nextTradeTimer.current = null }; if (researchTimerRef.current) { clearTimeout(researchTimerRef.current); researchTimerRef.current = null }; accountBalanceRef.current = null; if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() } }
   }, [isAuthenticated, token, accountId])
 
   // Market research runs independently of proposal validation and contract settlement.
