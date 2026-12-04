@@ -94,6 +94,10 @@ export function assessCandidateConfidence({ candidate, report, marketProfile, si
   if (!Number.isFinite(edge) || edge <= 0 || !Number.isFinite(sampleSize) || sampleSize < 1) {
     return { qualified: false, confidenceIndex: 0, components: {}, reason: 'Insufficient conservative edge or sample evidence.' };
   }
+  if (marketProfile?.fresh === false) {
+    return { qualified: false, confidenceIndex: 0, components: { liveFreshness: 0 },
+      reason: 'Stale market data cannot contribute validation confidence.' };
+  }
   const difficulty = Number.isFinite(baseline) ? clamp(1 - baseline, 0, 1) : 0.5;
   // More difficult contracts need a larger conservative edge; setup score never substitutes for it.
   const requiredEdge = 0.01 + difficulty * 0.025;
