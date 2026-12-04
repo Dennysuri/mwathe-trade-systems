@@ -10,6 +10,7 @@ import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome }
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateAutoExit } from '../services/autoExitManager'
+import { getTimeframeRule, getTimeframeBounds } from '../services/contractTimeframes'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -28,7 +29,7 @@ const UNIQUE_MARKETS = VOLATILITY_MARKETS
 const TRADE_TYPES = ['Digits', 'Ups & Downs', 'Touch & No Touch', 'Multipliers', 'Accumulators', 'Vanillas', 'Turbos']
 const SUB_TRADE_TYPES = { 'Digits': ['Over/Under', 'Matches/Differs', 'Even/Odd'], 'Ups & Downs': ['Rise/Fall', 'Higher/Lower'], 'Touch & No Touch': ['Touch/No Touch'], 'Multipliers': ['Multipliers'], 'Accumulators': [], 'Vanillas': ['Call/Put'], 'Turbos': ['Turbos'] }
 const OPTIONS = { 'Over/Under': ['Over', 'Under', 'Both'], 'Matches/Differs': ['Matches', 'Differs', 'Both'], 'Even/Odd': ['Even', 'Odd', 'Both'], 'Rise/Fall': ['Rise', 'Fall', 'Both'], 'Higher/Lower': ['Higher', 'Lower', 'Both'], 'Touch/No Touch': ['Touch', 'No Touch', 'Both'], 'Multipliers': ['Up', 'Down', 'Both'], 'Call/Put': ['Call', 'Put', 'Both'], 'Turbos': ['Up', 'Down', 'Both'] }
-const TIMEFRAME_RULES = { 'Digits': { units: ['Ticks'], defaultUnit: 'Ticks', min: 1, max: 10 }, 'Ups & Downs': { units: ['Ticks', 'Seconds', 'Minutes', 'Hours'], defaultUnit: 'Ticks', min: 5, minMap: { 'Ticks': 5, 'Seconds': 15, 'Minutes': 1, 'Hours': 1 }, maxMap: { 'Ticks': 10, 'Seconds': 59, 'Minutes': 59, 'Hours': 23 } }, 'Touch & No Touch': { units: ['Ticks', 'Minutes'], defaultUnit: 'Ticks', min: 1 }, 'Multipliers': { units: ['Auto'], defaultUnit: 'Auto', min: 1, fixed: true }, 'Accumulators': { units: ['Ticks'], defaultUnit: 'Ticks', min: 1, max: 85 }, 'Vanillas': { units: ['Minutes', 'Hours', 'Days'], defaultUnit: 'Minutes', min: 1 }, 'Turbos': { units: ['Ticks', 'Minutes'], defaultUnit: 'Ticks', min: 1 } }
+
 
 const roundStake = (v) => Math.round(v * 100) / 100
 
@@ -37,8 +38,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const [subTradeType, setSubTradeType] = useState('Over/Under')
   const [option, setOption] = useState('Over')
   const [predictedDigit, setPredictedDigit] = useState('3')
-  const [timeframeUnit, setTimeframeUnit] = useState('Auto')
-  const [durationValue, setDurationValue] = useState(1)
+  const [timeframeUnit, setTimeframeUnit] = useState('Ticks')
+  const [durationMin, setDurationMin] = useState(1)
+  const [durationMax, setDurationMax] = useState(10)
   const [stake, setStake] = useState('1.00')
   const [targetProfit, setTargetProfit] = useState('50.00')
   const [stopLoss, setStopLoss] = useState('20.00')
@@ -82,14 +84,21 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const historyLoadInFlightRef = useRef(false)
   const activeContractMonitorRef = useRef(null)
   const researchConfigRef = useRef({})
-  researchConfigRef.current = { tradeType, subTradeType, option, predictedDigit: Number(predictedDigit), duration: durationValue, timeframeUnit: 'Auto', timeframeMode: 'Auto' }
+  researchConfigRef.current = { tradeType, subTradeType, option, predictedDigit: Number(predictedDigit), duration: durationMin, durationMin, durationMax, timeframeUnit, timeframeMode: timeframeUnit === 'Auto' ? 'Auto' : 'Range' }
 
   const addLog = (msg) => setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-250))
   useEffect(() => { try { localStorage.setItem('mwathe:automated-bot-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
-  useEffect(() => { setTimeframeUnit('Auto'); setDurationValue(1) }, [tradeType])
+  useEffect(() => {
+    const rule = getTimeframeRule(tradeType, subTradeType)
+    const unit = rule?.defaultUnit || 'Ticks'
+    const bounds = getTimeframeBounds(rule, unit)
+    setTimeframeUnit(unit)
+    setDurationMin(bounds?.min ?? 1)
+    setDurationMax(bounds?.max ?? bounds?.min ?? 1)
+  }, [tradeType, subTradeType])
   useEffect(() => { if (!isRunning) { const s = parseFloat(stake) || 1.00; setCurrentStake(s); currentStakeRef.current = s } }, [stake, isRunning])
 
   useEffect(() => {
@@ -627,7 +636,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     shouldAutoScrollRef.current = true
     setValidationError('')
   }
-  const rules = TIMEFRAME_RULES[tradeType]; const winRate = totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : '0.0'
+  const rules = getTimeframeRule(tradeType, subTradeType); const bounds = getTimeframeBounds(rules, timeframeUnit); const winRate = totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : '0.0'
 
   return (
     <div className="h-full flex flex-col bg-gray-950 text-white p-2 overflow-hidden">
