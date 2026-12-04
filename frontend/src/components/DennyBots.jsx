@@ -284,20 +284,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           setConfidenceScore(analysis.confidence)
           addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
 
-          const minConf = Math.max(parseFloat(minConfidence) || 70, consecutiveLossesRef.current >= 2 ? 82 : 0)
-          let waitTime = 0
-
-          // Wait silently for up to 20 seconds for a better setup
-          while (analysis.confidence < minConf && waitTime < 20000 && isRunningRef.current) {
-            addLog(`⏳ Waiting for stronger setup... (${analysis.confidence}%)`, true)
-            await new Promise(r => setTimeout(r, 5000))
-            waitTime += 5000
-
-            if (tradeType === 'Digits') analysis = analyzeDigitTrade(tickHistoryRef.current, predictedDigit, option, subTradeType)
-            else analysis = analyzePriceTrade(tickHistoryRef.current)
-            setConfidenceScore(analysis.confidence)
-          }
-
+          const minConf = Math.max(parseFloat(minConfidence) || 70, consecutiveLossesRef.current >= 1 ? 82 : 0)
           if (analysis.confidence < minConf) {
             addLog(`⏸️ Setup score ${analysis.confidence} below threshold ${minConf}. No trade.`)
             await new Promise(r => setTimeout(r, 1500))
@@ -312,7 +299,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         let proposalReq
         let executionSignal = null
         if (connectedMode) {
-          const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id) && (consecutiveLossesRef.current < 2 || Number(item.setupScore || item.confidence || 0) >= 82))
+          const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id) && (consecutiveLossesRef.current < 1 || Number(item.setupScore || item.confidence || 0) >= 82))
           if (!signal) { await new Promise(r => setTimeout(r, 1000)); continue }
           consumedSignalsRef.current.add(signal.id)
           executionSignal = signal
@@ -368,17 +355,21 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         if (isWin) {
           winsRef.current += 1
           consecutiveLossesRef.current = 0
-          currentStakeRef.current = parseFloat(stake)
-          addLog(`✅ WON +$${profit.toFixed(2)} | Stake reset`)
+          const recoveryDeficit = Math.max(0, -sessionPLRef.current)
+          if (recoveryDeficit <= 0.005) {
+            currentStakeRef.current = roundStake(parseFloat(stake))
+            addLog(`✅ WON +${profit.toFixed(2)} | Recovery cleared; base stake restored`)
+          } else {
+            addLog(`✅ WON +${profit.toFixed(2)} | Recovery continues; remaining deficit ${recoveryDeficit.toFixed(2)}; stake retained at ${currentStakeRef.current.toFixed(2)}`)
+          }
         } else {
           lossesRef.current += 1
           consecutiveLossesRef.current += 1
-          const martingale = parseFloat(martingaleFactor) || 1.5
-          currentStakeRef.current = consecutiveLossesRef.current >= 2
-            ? roundStake(parseFloat(stake))
-            : boundedNextStake(stake, currentStakeRef.current, Math.min(martingale, 1.25), consecutiveLossesRef.current)
-          addLog(`❌ LOST -${profit.toFixed(2)} | Conservative recovery stake: ${currentStakeRef.current.toFixed(2)}`)
-          if (consecutiveLossesRef.current >= 2) addLog('⚠️ Loss streak: entering bounded recovery assessment. New entries remain subject to session stop-loss and 3x stake cap.')
+          const baseStake = Math.max(0.01, parseFloat(stake) || 1)
+          const martingale = Math.max(1, parseFloat(martingaleFactor) || 1.5)
+          const stakeCap = roundStake(baseStake * 3)
+          currentStakeRef.current = roundStake(Math.min(stakeCap, currentStakeRef.current * martingale))
+          addLog(`❌ LOST -${Math.abs(profit).toFixed(2)} | Recovery stake: ${currentStakeRef.current.toFixed(2)} (${martingale.toFixed(2)}x; cap ${stakeCap.toFixed(2)})`)
         }
 
         setTotalTrades(totalTradesRef.current)
@@ -392,10 +383,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         if (sessionPLRef.current <= -parseFloat(stopLoss)) { addLog(` STOP LOSS HIT! $${sessionPLRef.current.toFixed(2)}`); setIsRunning(false); isRunningRef.current = false; break }
 
         addLog(`📊 P/L: ${sessionPLRef.current.toFixed(2)} | Trades: ${totalTradesRef.current}`)
-        if (consecutiveLossesRef.current >= 4) {
-          addLog('🛑 Four consecutive losses: automatic safety stop. Review the strategy before restarting.')
-          isRunningRef.current = false; setIsRunning(false); break
-        }
         const cooldownMs = consecutiveLossesRef.current >= 3 ? 90000 : consecutiveLossesRef.current >= 2 ? 45000 : consecutiveLossesRef.current === 1 ? 15000 : 5000
         addLog(`🧊 Entry cooldown: ${Math.round(cooldownMs / 1000)}s before the next independent setup check.`)
         await new Promise(r => setTimeout(r, cooldownMs))
