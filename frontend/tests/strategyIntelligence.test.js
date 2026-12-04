@@ -5,6 +5,7 @@ import { boundedNextStake } from '../src/services/tradingCore.js';
 import { contractProfile, getContractPerformance, getForwardContractCalibration } from '../src/services/contractOutcomeIntelligence.js';
 import { getContractDifficulty } from '../src/services/adaptiveTradingIntelligence.js';
 import { assessCandidateConfidence } from '../src/services/candidateDecisionIntelligence.js';
+import { getMarketBehaviorProfile, recordMarketTick, resetMarketBehaviorProfiles, seedMarketHistory } from '../src/services/marketBehaviorIntelligence.js';
 
 test('digit ensemble waits for sufficient observations', async () => {
   const result = await evaluateStrategyEnsemble(Array.from({length:120},(_,i)=>100.01+i/100), {tradeType:'Digits',subTradeType:'Matches/Differs',option:'Both',predictedDigit:3});
@@ -183,4 +184,32 @@ test('Thamira discounts effective evidence when digit outcomes are serially depe
   const result = assessCandidateConfidence({candidate,report,marketProfile,signal,ticks,pipSize:2});
   assert.ok(result.evidence.lagOneCorrelation > 0);
   assert.ok(result.evidence.effectiveSampleSize < 300);
+});
+
+
+test('market behaviour intelligence measures tick cadence and volatility regime without rewarding raw speed', () => {
+  resetMarketBehaviorProfiles();
+  const history = Array.from({length:150}, (_, index) => 100 + index * 0.01);
+  seedMarketHistory('R_10', history, 2);
+  for (let index = 1; index <= 5; index++) {
+    recordMarketTick('R_10', 101.5 + index * 0.01, index * 1000, 2);
+  }
+  const profile = getMarketBehaviorProfile('R_10', 5000);
+  assert.equal(profile.fresh, true);
+  assert.equal(profile.medianTickIntervalMs, 1000);
+  assert.equal(profile.ticksPerMinute, 60);
+  assert.equal(profile.cadenceStability, 1);
+  assert.ok(profile.marketRegimeScore >= 0 && profile.marketRegimeScore <= 1);
+  assert.ok(Number.isFinite(profile.volatility));
+});
+
+test('resetting market profiles removes stale live timestamps from a previous AutoD run', () => {
+  resetMarketBehaviorProfiles();
+  seedMarketHistory('R_10', Array.from({length:200}, (_, index) => 100 + index * 0.01), 2);
+  recordMarketTick('R_10', 102.01, 1000, 2);
+  assert.equal(getMarketBehaviorProfile('R_10', 1000).fresh, true);
+  resetMarketBehaviorProfiles();
+  const cleared = getMarketBehaviorProfile('R_10', 1000);
+  assert.equal(cleared.fresh, false);
+  assert.equal(cleared.liveTicks, 0);
 });
