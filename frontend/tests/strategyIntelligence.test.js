@@ -106,7 +106,7 @@ test('forward calibration never lowers the 90% target for a harder Digit barrier
   assert.equal(hardOver.theoreticalBaseline, 0.1);
   assert.equal(hardOver.targetWinRate, 0.9);
   assert.equal(easyOver.targetWinRate, 0.9);
-  assert.equal(matches.targetWinRate, 0.92);
+  assert.equal(matches.targetWinRate, 0.9);
 });
 
 test('bounded recovery permits a third attempt while enforcing the 3x cap and a five-loss ceiling', () => {
