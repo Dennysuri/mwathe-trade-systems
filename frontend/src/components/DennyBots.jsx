@@ -284,7 +284,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           setConfidenceScore(analysis.confidence)
           addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
 
-          const minConf = Math.max(parseFloat(minConfidence) || 70, (consecutiveLossesRef.current >= 1 || sessionPLRef.current < -0.005) ? 82 : 0)
+          const minConf = Math.max(parseFloat(minConfidence) || 70, (consecutiveLossesRef.current >= 1 || sessionPLRef.current < -0.005) ? (tradeType === 'Digits' ? 82 : 80) : 0)
           if (analysis.confidence < minConf) {
             addLog(`⏸️ Setup score ${analysis.confidence} below threshold ${minConf}. No trade.`)
             await new Promise(r => setTimeout(r, 1500))
