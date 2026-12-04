@@ -50,11 +50,22 @@ export function recordMarketTick(symbol, quote, timestamp = Date.now(), pipSize 
 
 export function getMarketBehaviorProfile(symbol, now = Date.now()) {
   const state = marketWindows.get(symbol);
-  if (!state) return { symbol, observations: 0, liveTicks: 0, fresh: false, freshnessWindowMs: MIN_FRESHNESS_MS,
-    medianTickIntervalMs: null, ticksPerMinute: null, volatility: null, digitDistribution: Array(10).fill(0) };
+  if (!state) return {
+    symbol, observations: 0, liveTicks: 0, fresh: false, freshnessWindowMs: MIN_FRESHNESS_MS,
+    medianTickIntervalMs: null, ticksPerMinute: null, cadenceDispersion: null,
+    cadenceStability: 0.5, volatility: null, recentVolatility: null,
+    priorVolatility: null, volatilityRatio: null, volatilityStability: 0.5,
+    marketRegimeScore: 0, digitDistribution: Array(10).fill(0)
+  };
   const intervals = state.times.slice(1).map((time, index) => time - state.times[index])
     .filter(value => Number.isFinite(value) && value > 0);
   const medianTickIntervalMs = median(intervals);
+  const intervalDeviations = medianTickIntervalMs
+    ? intervals.map(value => Math.abs(value - medianTickIntervalMs)) : [];
+  const cadenceDispersion = medianTickIntervalMs && intervalDeviations.length
+    ? median(intervalDeviations) / medianTickIntervalMs : null;
+  const cadenceStability = intervals.length >= 3
+    ? 1 - clamp(cadenceDispersion || 0, 0, 1) : 0.5;
   const freshnessWindowMs = clamp((medianTickIntervalMs || 750) * 4, MIN_FRESHNESS_MS, MAX_FRESHNESS_MS);
   const lastLiveTickAt = state.times.at(-1) ?? null;
   const tickAgeMs = lastLiveTickAt === null ? null : Math.max(0, now - lastLiveTickAt);
@@ -62,14 +73,32 @@ export function getMarketBehaviorProfile(symbol, now = Date.now()) {
   const counts = Array(10).fill(0);
   digits.forEach(digit => { counts[digit] += 1; });
   const digitDistribution = counts.map(count => digits.length ? count / digits.length : 0);
-  const moves = state.prices.slice(1).map((value, index) => Math.abs(value - state.prices[index]) / Math.max(Math.abs(state.prices[index]), Number.EPSILON));
-  const volatility = moves.length ? moves.slice(-100).reduce((sum, value) => sum + value, 0) / Math.min(100, moves.length) : null;
+  const absoluteMoves = state.prices.slice(1).map((value, index) =>
+    Math.abs(value - state.prices[index]) / Math.max(Math.abs(state.prices[index]), Number.EPSILON));
+  const recentMoves = absoluteMoves.slice(-50);
+  const priorMoves = absoluteMoves.slice(-100, -50);
+  const meanMove = values => values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null;
+  const recentVolatility = meanMove(recentMoves);
+  const priorVolatility = meanMove(priorMoves);
+  const volatility = meanMove(absoluteMoves.slice(-100));
+  const volatilityRatio = priorVolatility > 0 && recentVolatility !== null
+    ? recentVolatility / priorVolatility : null;
+  const volatilityStability = Number.isFinite(volatilityRatio)
+    ? 1 - clamp(Math.abs(Math.log(Math.max(volatilityRatio, Number.EPSILON))) / Math.log(4), 0, 1)
+    : 0.5;
   const fresh = tickAgeMs !== null && tickAgeMs <= freshnessWindowMs;
+  // Tick speed is measured, not rewarded. A stable, current feed and a controlled
+  // volatility regime are more useful than simply preferring the fastest index.
+  const marketRegimeScore = clamp(
+    volatilityStability * 0.5 + cadenceStability * 0.3 + (fresh ? 1 : 0) * 0.2, 0, 1
+  );
   return {
     symbol, observations: state.prices.length, liveTicks: state.times.length,
     fresh, tickAgeMs, freshnessWindowMs, medianTickIntervalMs,
     ticksPerMinute: medianTickIntervalMs ? 60000 / medianTickIntervalMs : null,
-    volatility, digitDistribution
+    cadenceDispersion, cadenceStability, volatility, recentVolatility,
+    priorVolatility, volatilityRatio, volatilityStability, marketRegimeScore,
+    digitDistribution
   };
 }
 

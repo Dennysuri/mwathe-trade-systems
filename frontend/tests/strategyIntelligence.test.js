@@ -4,6 +4,8 @@ import { evaluateStrategyEnsemble, evaluateExpectedValue, validateEntryWindow } 
 import { boundedNextStake } from '../src/services/tradingCore.js';
 import { contractProfile, getContractPerformance, getForwardContractCalibration } from '../src/services/contractOutcomeIntelligence.js';
 import { getContractDifficulty } from '../src/services/adaptiveTradingIntelligence.js';
+import { assessCandidateConfidence } from '../src/services/candidateDecisionIntelligence.js';
+import { getMarketBehaviorProfile, recordMarketTick, resetMarketBehaviorProfiles, seedMarketHistory } from '../src/services/marketBehaviorIntelligence.js';
 
 test('digit ensemble waits for sufficient observations', async () => {
   const result = await evaluateStrategyEnsemble(Array.from({length:120},(_,i)=>100.01+i/100), {tradeType:'Digits',subTradeType:'Matches/Differs',option:'Both',predictedDigit:3});
@@ -139,4 +141,75 @@ test('research candidates use the correct option vocabulary for each contract fa
     const result = await evaluateStrategyEnsemble(prices, config);
     assert.equal(result.watchCandidate?.option, expected, config.tradeType);
   }
+});
+
+
+test('Thamira requires agreement across multiple horizons and an out-of-sample holdout', () => {
+  const ticks = Array.from({length:300}, () => 100.09);
+  const candidate = { option:'Over', score:90, evidence:{
+    conservativeEdge:0.18, sampleSize:300, stabilityDrift:0, baseline:0.8
+  }};
+  const report = { ready:true, candidate, historicalPerformance:{trades:0,wins:0,losses:0,winRate:null,netProfit:0} };
+  const marketProfile = { fresh:true, medianTickIntervalMs:1000, ticksPerMinute:60, volatility:0.0001 };
+  const signal = { tradeType:'Digits', subTradeType:'Over/Under', option:'Over', predictedDigit:1 };
+  const result = assessCandidateConfidence({candidate,report,marketProfile,signal,ticks,pipSize:2});
+  assert.equal(result.qualified,true);
+  assert.equal(result.evidence.horizonAgreement,1);
+  assert.ok(result.evidence.holdoutEdge > 0);
+  assert.ok(result.components.multiHorizonAgreement > 0);
+  assert.ok(result.confidenceIndex <= 100);
+});
+
+test('Thamira raises the conservative-edge requirement for harder digit contracts', () => {
+  const ticks = Array.from({length:300}, () => 100.09);
+  const candidate = { option:'Over', score:90, evidence:{
+    conservativeEdge:0.02, sampleSize:300, stabilityDrift:0, baseline:0.1
+  }};
+  const report = { ready:true, candidate, historicalPerformance:{trades:0,winRate:null,netProfit:0} };
+  const marketProfile = { fresh:true, medianTickIntervalMs:1000, ticksPerMinute:60, volatility:0.0001 };
+  const signal = { tradeType:'Digits', subTradeType:'Over/Under', option:'Over', predictedDigit:8 };
+  const result = assessCandidateConfidence({candidate,report,marketProfile,signal,ticks,pipSize:2});
+  assert.ok(result.evidence.requiredEdge > 0.03);
+  assert.equal(result.qualified,false);
+});
+
+test('Thamira discounts effective evidence when digit outcomes are serially dependent', () => {
+  const ticks = Array.from({length:300}, (_, index) => index < 150 ? 100.09 : 100.01);
+  const candidate = { option:'Over', score:90, evidence:{
+    conservativeEdge:0.18, sampleSize:300, stabilityDrift:0, baseline:0.8
+  }};
+  const report = { ready:true, candidate, historicalPerformance:{trades:0,winRate:null,netProfit:0} };
+  const marketProfile = { fresh:true, medianTickIntervalMs:1000, ticksPerMinute:60, volatility:0.0001 };
+  const signal = { tradeType:'Digits', subTradeType:'Over/Under', option:'Over', predictedDigit:1 };
+  const result = assessCandidateConfidence({candidate,report,marketProfile,signal,ticks,pipSize:2});
+  assert.ok(result.evidence.lagOneCorrelation > 0);
+  assert.ok(result.evidence.effectiveSampleSize < 300);
+});
+
+
+test('market behaviour intelligence measures tick cadence and volatility regime without rewarding raw speed', () => {
+  resetMarketBehaviorProfiles();
+  const history = Array.from({length:150}, (_, index) => 100 + index * 0.01);
+  seedMarketHistory('R_10', history, 2);
+  for (let index = 1; index <= 5; index++) {
+    recordMarketTick('R_10', 101.5 + index * 0.01, index * 1000, 2);
+  }
+  const profile = getMarketBehaviorProfile('R_10', 5000);
+  assert.equal(profile.fresh, true);
+  assert.equal(profile.medianTickIntervalMs, 1000);
+  assert.equal(profile.ticksPerMinute, 60);
+  assert.equal(profile.cadenceStability, 1);
+  assert.ok(profile.marketRegimeScore >= 0 && profile.marketRegimeScore <= 1);
+  assert.ok(Number.isFinite(profile.volatility));
+});
+
+test('resetting market profiles removes stale live timestamps from a previous AutoD run', () => {
+  resetMarketBehaviorProfiles();
+  seedMarketHistory('R_10', Array.from({length:200}, (_, index) => 100 + index * 0.01), 2);
+  recordMarketTick('R_10', 102.01, 1000, 2);
+  assert.equal(getMarketBehaviorProfile('R_10', 1000).fresh, true);
+  resetMarketBehaviorProfiles();
+  const cleared = getMarketBehaviorProfile('R_10', 1000);
+  assert.equal(cleared.fresh, false);
+  assert.equal(cleared.liveTicks, 0);
 });
