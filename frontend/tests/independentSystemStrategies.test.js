@@ -50,6 +50,23 @@ test('Denny Bots evaluates only its supplied market and rejects incomplete contr
   assert.equal(valid.symbol,'R_75');
 });
 
+test('Vanillas use observed live tick cadence and a real expiry horizon',()=>{
+  const now=Date.now();
+  const tickTimes=Array.from({length:180},(_,i)=>now-(180-i)*1000);
+  const vanilla={tradeType:'Vanillas',subTradeType:'Call/Put',option:'Call',duration:10,timeframeUnit:'Seconds'};
+  const marketWithCadence={...market(),tickTimes};
+  const analysis=evaluateAnalysisTool([marketWithCadence],[vanilla]);
+  const automated=evaluateAutomatedBot(marketWithCadence,vanilla);
+  const denny=evaluateDennyBots(marketWithCadence,vanilla);
+  assert.ok(analysis.length>0);
+  assert.ok(automated);
+  assert.ok(denny);
+  assert.ok(automated.expiryEpoch>Date.now()/1000);
+  assert.ok(automated.features.horizonTicks>=1);
+  assert.ok(automated.features.observations>=50);
+  assert.equal(evaluateDennyBots({...marketWithCadence,tickTimes:[]},vanilla),null);
+});
+
 test('Denny Bots rejects seeded history without a fresh live tick timestamp',()=>{
   assert.equal(evaluateDennyBots({...market(),lastLiveAt:Date.now()-10000},profile),null);
   assert.equal(evaluateDennyBots({...market(),lastLiveAt:0},profile),null);
