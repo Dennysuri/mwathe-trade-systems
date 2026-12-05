@@ -232,7 +232,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
           setProgress(Math.min(99,elapsed/cycleMs*100))
           if(elapsed>=cycleMs){cycleStartedAtRef.current=now;setProgress(0)}
 
-        }else if(!ranked.length&&now%15000<1000)addLog('Background research active: waiting for fresh live ticks across the market set.')
+        }else if(!independentCandidates.length&&now%15000<1000)addLog('Background research active: waiting for fresh live ticks across the market set.')
       }catch(error){addLog(`Strategy research error: ${error.message}`)}
       finally{scanInFlightRef.current=false}
     },1000)
