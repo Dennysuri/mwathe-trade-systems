@@ -189,7 +189,8 @@ export function evaluateDennyBots(market, profile) {
   const recentRange=Math.max(...recent)-Math.min(...recent);
   const priorRange=prior.length?Math.max(...prior)-Math.min(...prior):recentRange;
   const slope=recent.at(-1)-recent[0],dir=optionDirection(profile.option);
-  const alignment=dir?Math.sign(slope)*dir:0;
+  if(!dir)return null;
+  const alignment=Math.sign(slope)*dir;
   const stability=1-Math.min(1,Math.abs(recentRange-priorRange)/Math.max(priorRange,Number.EPSILON));
   const distance=profile.barrier?Math.abs(Number(profile.barrier)-prices.at(-1)):null;
   const evidence={slope,recentRange,priorRange,alignment,stability,barrierDistance:Number.isFinite(distance)?distance:null};
