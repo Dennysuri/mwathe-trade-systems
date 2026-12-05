@@ -14,7 +14,7 @@ test('cumulative recovery remains active after a win that does not close the gap
   assert.equal(ledger.actualProfit, 0.9);
   assert.equal(ledger.idealProfit, 1.8);
   assert.equal(ledger.deficit, 0.9);
-  const next = nextRecoveryStake(ledger, { baseStake: 1, martingaleFactor: 2, netProfitPerUnit: 0.9 });
+  const next = nextRecoveryStake(ledger, { baseStake: 1, currentStake: 2, martingaleFactor: 2, netProfitPerUnit: 0.9 });
   assert.equal(next.allowed, true);
   assert.equal(next.stake, 2);
 });
