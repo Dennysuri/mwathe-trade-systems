@@ -4,9 +4,12 @@ import { buildProposal, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { evaluateForwardCalibrationGate } from '../services/forwardCalibrationGate'
 import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
-import { rankLiveStrategyUniverse } from '../services/strategyUniverse'
+import { validateProposalQuote } from '../services/derivContractValidation.js'
+import { evaluateAutomatedBot } from '../services/independentSystemStrategies.js'
+import { recordSystemOutcome, summarizeSystemOutcomes } from '../services/systemOutcomeLedger.js'
+import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 import { getForwardContractCalibration, recordContractOutcome } from '../services/contractOutcomeIntelligence'
-import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
+import { evaluateAccountRisk } from '../services/adaptiveTradingIntelligence'
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateAutoExit } from '../services/autoExitManager'
@@ -55,7 +58,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const [losses, setLosses] = useState(0)
   const [currentStake, setCurrentStake] = useState(1.00)
   const [bestMarket, setBestMarket] = useState('Scanning...')
-  const [confluenceScore, setConfluenceScore] = useState(0)
   const [researchMarketCount, setResearchMarketCount] = useState(0)
   const [researchDiagnostics, setResearchDiagnostics] = useState([])
   const [researchCycle, setResearchCycle] = useState(null)
@@ -147,6 +149,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
               if (symbol) {
                 tickDataRef.current[symbol] = seedTickBuffer(msg.history.prices, pendingLiveTicksRef.current[symbol] || [])
                 liveTickDataRef.current[symbol] = []
+                liveTickTimesRef.current[symbol] = liveTickTimesRef.current[symbol] || []
                 historySeededRef.current[symbol] = true
                 lastLiveAtRef.current[symbol] = 0
                 liveTickCountRef.current[symbol] = 0
@@ -155,10 +158,12 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
             }
             if (msg.msg_type === 'tick' && msg.tick?.symbol) {
               const symbol = msg.tick.symbol
+              const tickAt=Date.now()
+              liveTickTimesRef.current[symbol] = [...(liveTickTimesRef.current[symbol]||[]),tickAt].slice(-200)
               if (historySeededRef.current[symbol]) {
                 tickDataRef.current[symbol] = appendTickBuffer(tickDataRef.current[symbol], msg.tick.quote)
                 liveTickDataRef.current[symbol] = appendTickBuffer(liveTickDataRef.current[symbol], msg.tick.quote)
-                lastLiveAtRef.current[symbol] = Date.now()
+                lastLiveAtRef.current[symbol] = tickAt
                 liveTickCountRef.current[symbol] = (liveTickCountRef.current[symbol] || 0) + 1
               } else {
                 pendingLiveTicksRef.current[symbol] = appendTickBuffer(pendingLiveTicksRef.current[symbol], msg.tick.quote)
@@ -190,6 +195,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           liveTickDataRef.current = {}
           liveTickCountRef.current = {}
           lastLiveAtRef.current = {}
+          liveTickTimesRef.current = {}
           historySeededRef.current = {}
           pendingLiveTicksRef.current = {}
           tickDataRef.current = {}
@@ -395,34 +401,50 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const scanMarkets = async () => {
     const markets = UNIQUE_MARKETS.map(([name, symbol]) => ({
       name, symbol, prices: tickDataRef.current[symbol] || [], livePrices: liveTickDataRef.current[symbol] || [],
+      tickTimes: liveTickTimesRef.current[symbol] || [],
       lastLiveAt: lastLiveAtRef.current[symbol] || 0,
       liveTicks: liveTickCountRef.current[symbol] || 0
     }))
     const selectedConfig = researchConfigRef.current
-    const universe = await rankLiveStrategyUniverse(markets, selectedConfig, {
-      now: Date.now(), maxAgeMs: 5000, minLiveTicks: 1,
-      onMarketDiagnostics: setResearchDiagnostics,
-      onResearchCycle: setResearchCycle
-    })
-    // Execution must use the exact user-selected contract family, unit and value.
-    // The research ladder may compare other durations, but those are never executable
-    // when the user has selected a specific timeframe.
-    const now = Date.now()
-    const freshMarketCount = markets.filter(m => m.lastLiveAt && now - m.lastLiveAt >= 0 && now - m.lastLiveAt <= 5000 && Number(m.liveTicks) >= 1 && (m.livePrices || []).length >= 1).length
-    setResearchMarketCount(freshMarketCount)
-    if (universe[0]) { setBestMarket(universe[0].marketName); setConfluenceScore(universe[0].score) }
-    const eligible = universe.filter(item => {
-      const profile = item.profile
-      const exactTimeframe = profile.timeframeUnit === selectedConfig.timeframeUnit
-        && Number(profile.duration) === Number(selectedConfig.duration)
-      const exactOption = !selectedConfig.option || selectedConfig.option === 'Both'
-        || item.signal?.option === selectedConfig.option
-      return profile.tradeType === selectedConfig.tradeType
-        && profile.subTradeType === (selectedConfig.subTradeType || '')
-        && exactTimeframe && exactOption && item.qualified === true
-    })
-    latestResearchRef.current = { updatedAt: now, candidates: eligible, marketCount: freshMarketCount }
-    return eligible
+    const selectedOptions=selectedConfig.option==='Both'
+      ? (selectedConfig.subTradeType==='Over/Under'?['Over','Under']
+        : selectedConfig.subTradeType==='Matches/Differs'?['Matches','Differs']
+        : selectedConfig.subTradeType==='Even/Odd'?['Even','Odd']
+        : selectedConfig.subTradeType==='Rise/Fall'?['Rise','Fall']
+        : selectedConfig.subTradeType==='Higher/Lower'?['Higher','Lower']
+        : selectedConfig.subTradeType==='Touch/No Touch'?['Touch','No Touch']
+        : selectedConfig.subTradeType==='Multipliers'||selectedConfig.subTradeType==='Turbos'?['Up','Down']
+        : selectedConfig.subTradeType==='Call/Put'?['Call','Put']:[]) : [selectedConfig.option]
+    const independentCandidates=[]
+    const now=Date.now()
+    const freshMarkets=markets.filter(m=>m.lastLiveAt&&now-m.lastLiveAt>=0&&now-m.lastLiveAt<=5000&&Number(m.liveTicks)>=1&&(m.livePrices||[]).length>=1)
+    setResearchMarketCount(freshMarkets.length)
+    for(const market of freshMarkets){
+      for(const selectedOption of selectedOptions){
+        const recentPrices=(market.prices||[]).slice(-21),recentMoves=recentPrices.slice(1).map((value,index)=>Math.abs(value-recentPrices[index]))
+        const meanMove=recentMoves.reduce((sum,value)=>sum+value,0)/Math.max(1,recentMoves.length)
+        const barrier=selectedConfig.tradeType==='Touch & No Touch'?(recentPrices.at(-1)>=recentPrices[0]?'+':'-')+(meanMove*3).toFixed(8):selectedConfig.subTradeType==='Higher/Lower'?(selectedOption==='Higher'?'+':'-')+(meanMove*2).toFixed(8):undefined
+        const profile={...selectedConfig,option:selectedOption,symbol:market.symbol,barrier}
+        const learning=summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.AUTOMATED_BOT,accountId,profile})
+        const decision=evaluateAutomatedBot(market,{...profile,learning})
+        if(!decision)continue
+        independentCandidates.push({
+          symbol:market.symbol,
+          marketName:market.marketName||market.name||market.symbol,
+          score:decision.setupScore,
+          signal:decision,
+          independentDecision:decision,
+          qualified:true,
+          profile:{tradeType:selectedConfig.tradeType,subTradeType:selectedConfig.subTradeType||'',option:selectedOption,timeframeUnit:selectedConfig.timeframeUnit,duration:Number(selectedConfig.duration)}
+        })
+      }
+    }
+    independentCandidates.sort((a,b)=>b.score-a.score)
+    if(independentCandidates[0]){
+      setBestMarket(independentCandidates[0].marketName)
+    }
+    latestResearchRef.current={updatedAt:now,candidates:independentCandidates,marketCount:freshMarkets.length}
+    return independentCandidates
   }
 
   const refreshResearch = async () => {
@@ -471,26 +493,13 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         if (!currentTarget) {
           const activeFeeds = Number(researchSnapshot.marketCount || 0)
           const config = researchConfigRef.current
-          const strategyStatus = getAdaptiveStrategyStatus({
-            tradeType: config.tradeType, subTradeType: config.subTradeType,
-            option: config.option, predictedDigit: config.predictedDigit,
-            duration: config.duration, timeframeUnit: config.timeframeUnit
-          })
-          if (strategyStatus.blocked) {
-            const stateKey = `post-loss:${strategyStatus.key}:${strategyStatus.consecutiveLosses}`
-            if (lastResearchNoticeRef.current !== stateKey) {
-              addLog('Post-loss protection active; scanning for a stronger setup.')
-              lastResearchNoticeRef.current = stateKey
-            }
-          } else {
-            const stateKey = activeFeeds < UNIQUE_MARKETS.length
-              ? `feeds:${activeFeeds}` : `monitoring:${activeFeeds}`
-            if (lastResearchNoticeRef.current !== stateKey) {
-              addLog(activeFeeds < UNIQUE_MARKETS.length
-                ? `Restoring live market feeds (${activeFeeds}/${UNIQUE_MARKETS.length}).`
-                : `Monitoring ${activeFeeds} live markets; awaiting a qualified entry.`)
-              lastResearchNoticeRef.current = stateKey
-            }
+          const stateKey = activeFeeds < UNIQUE_MARKETS.length
+            ? `feeds:${activeFeeds}` : `monitoring:${activeFeeds}`
+          if (lastResearchNoticeRef.current !== stateKey) {
+            addLog(activeFeeds < UNIQUE_MARKETS.length
+              ? `Restoring live market feeds (${activeFeeds}/${UNIQUE_MARKETS.length}).`
+              : `Monitoring ${activeFeeds} live markets; awaiting a qualified entry.`)
+            lastResearchNoticeRef.current = stateKey
           }
           await new Promise(r => setTimeout(r, 1000))
           continue
@@ -501,25 +510,13 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           setupScore: currentTarget.score,
           growthRate: 0.01, multiplier: 100, takeProfit: Math.max(0.01, (parseFloat(targetProfit) || 0) - sessionPLRef.current), contractStopLoss: Math.max(0.01, (parseFloat(stopLoss) || 0) + sessionPLRef.current)
         }
-        // Loss history is tracked for diagnostics, but setup score is not a
-        // calibrated probability and must not impose arbitrary entry delays.
-        const adaptiveGate = getAdaptiveStrategyStatus(signal, Date.now())
-        if (adaptiveGate.blocked) {
-          const stateKey = `post-loss:${adaptiveGate.key}:${adaptiveGate.consecutiveLosses}`
-          if (lastResearchNoticeRef.current !== stateKey) {
-            addLog('Post-loss protection active; scanning for a stronger setup.')
-            lastResearchNoticeRef.current = stateKey
-          }
-          await new Promise(resolve => setTimeout(resolve, Math.min(5000, Math.max(500, adaptiveGate.blockedUntil - Date.now()))))
-          continue
-        }
         const accountRisk = evaluateAccountRisk({ balance: accountBalanceRef.current, sessionPL: sessionPLRef.current, targetProfit, stopLoss, nextStake: currentStakeRef.current })
         if (!accountRisk.allowEntry) {
           if (accountRisk.balanceUnavailable) { if (!balanceWaitLoggedRef.current) addLog('Waiting for account balance confirmation.'); balanceWaitLoggedRef.current = true; await new Promise(resolve => setTimeout(resolve, 1000)); continue }
           addLog(`${accountRisk.message}; new entries stopped.`); isRunningRef.current = false; setIsRunning(false); break
         }
         balanceWaitLoggedRef.current = false
-        setBestMarket(currentTarget.marketName); setConfluenceScore(currentTarget.score)
+        setBestMarket(currentTarget.marketName)
         
         // Reprice a bounded number of times because payout can vary with stake.
         // Do not mutate the live stake until one quote agrees with its recovery size.
@@ -528,8 +525,16 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         let quoteRecovery = null
         let quoteConverged = false
         for (let quoteAttempt = 0; quoteAttempt < 3; quoteAttempt++) {
-          proposalRes = await wsRequest(buildProposal(signal, requestedStake))
+          const proposalRequest=buildProposal(signal, requestedStake)
+          const quoteRequestedAt=Date.now()
+          proposalRes = await wsRequest(proposalRequest)
           if (!isRunningRef.current) break
+          const quoteValidation=validateProposalQuote(proposalRes,{
+            receivedAt:quoteRequestedAt,now:Date.now(),maxAgeMs:5000,
+            expectedSymbol:proposalRequest.underlying_symbol,
+            expectedContractType:proposalRequest.contract_type
+          })
+          if(!quoteValidation.valid)throw new Error(`Proposal rejected: ${quoteValidation.reason}. No purchase sent.`)
           const quoteAsk = Number(proposalRes.proposal?.ask_price)
           const quotePayout = Number(proposalRes.proposal?.payout)
           const quoteNetRate = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : 0
@@ -594,7 +599,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         const profit = parseFloat(contractResult.profit || 0); const isWin = profit > 0
         cycleErrorRef.current = { message: '', count: 0 }
         recordContractOutcome(signal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Automated Bot', accountType, quote: proposalRes.proposal })
-        recordAdaptiveOutcome(signal, { profit, stake: currentStakeRef.current, score: currentTarget.score, bot: 'Automated Bot' })
+        recordSystemOutcome({ systemId: TRADING_SYSTEMS.AUTOMATED_BOT, accountId, profile: signal, outcome: { contractId: contractResult.contract_id, profit, stake: currentStakeRef.current, askPrice: proposalRes.proposal.ask_price, payout: proposalRes.proposal.payout, settledAt: Date.now() } })
         
         
         totalTradesRef.current += 1
@@ -654,7 +659,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
     consecutiveLossesRef.current = 0
     lastCalibrationNoticeRef.current = ''
     balanceWaitLoggedRef.current = false
-    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConfluenceScore(0)
+    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake))
     addLog(`Bot started — monitoring 13 markets. Selected: ${tradeType}${subTradeType ? ` / ${subTradeType}` : ''}. ${accountType === 'demo' ? 'Demo trades will validate this exact profile.' : 'Real entries require validated demo evidence for this contract setup.'}`); runTradeCycle()
   }
 
@@ -709,13 +714,12 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   <div className="mb-1 flex justify-between items-center bg-black/50 rounded p-1"><span className="text-[9px] text-gray-400">Research cycle:</span><span className="text-[10px] text-sky-300 font-bold">{researchCycle ? `${researchCycle.analysedMarkets}/${researchCycle.expectedMarkets} markets · ${researchCycle.cycleDurationMs}ms` : 'Waiting for first cycle'}</span></div>
   <div className="mb-1 flex justify-between items-center bg-black/50 rounded p-1"><span className="text-[9px] text-gray-400">Profile evaluations:</span><span className="text-[10px] text-sky-300 font-bold">{researchCycle ? `${researchCycle.totalMarketProfileEvaluations.toLocaleString()} · ${researchCycle.parallelMarketCount} markets × ${researchCycle.profileCount} profiles` : '—'}</span></div>
   <div className="mb-1 flex justify-between items-center bg-black/50 rounded p-1"><span className="text-[9px] text-gray-400">Best Market:</span><span className="text-[10px] text-orange-400 font-bold">{bestMarket}</span></div>
-  <div className="mb-1 flex justify-between items-center bg-black/50 rounded p-1"><span className="text-[9px] text-gray-400">Confluence Score:</span><span className={`text-[10px] font-bold ${confluenceScore >= 70 ? 'text-green-400' : 'text-orange-400'}`}>{confluenceScore.toFixed(0)}%</span></div>
   <details className="mb-2 bg-black/40 border border-gray-800 rounded p-2 flex-shrink-0">
     <summary className="text-[10px] text-sky-300 font-bold cursor-pointer">13-market live research evidence ({researchDiagnostics.filter(row => row.analysisComplete).length}/13 fully evaluated)</summary>
-    <div className="mt-2 overflow-x-auto"><table className="w-full text-[9px] text-left"><thead><tr className="text-gray-500 border-b border-gray-800"><th className="py-1 pr-2">Market</th><th className="py-1 pr-2">Status</th><th className="py-1 pr-2">Ticks</th><th className="py-1 pr-2">Profiles</th><th className="py-1 pr-2">Rank</th><th className="py-1 pr-2">Score</th><th className="py-1">Last analysed</th></tr></thead><tbody>
-      {researchDiagnostics.map(row => <tr key={row.symbol} className="border-b border-gray-900"><td className="py-1 pr-2 text-gray-300">{row.marketName}</td><td className={`py-1 pr-2 ${row.status === 'STALE_FEED' || row.status === 'INSUFFICIENT_LIVE_TICKS' ? 'text-orange-400' : row.analysisComplete ? 'text-green-400' : 'text-sky-300'}`}>{row.status}</td><td className="py-1 pr-2 tabular-nums">{row.liveTicks}/{row.liveBufferSize}</td><td className="py-1 pr-2 tabular-nums">{row.profileEvaluations}/{row.profileCount}</td><td className="py-1 pr-2 tabular-nums">{row.rank ?? '—'}</td><td className="py-1 pr-2 tabular-nums">{row.score == null ? '—' : row.score.toFixed(0)}</td><td className="py-1 tabular-nums">{row.evaluationCompletedAt ? new Date(row.evaluationCompletedAt).toLocaleTimeString() : '—'}</td></tr>)}
+    <div className="mt-2 overflow-x-auto"><table className="w-full text-[9px] text-left"><thead><tr className="text-gray-500 border-b border-gray-800"><th className="py-1 pr-2">Market</th><th className="py-1 pr-2">Status</th><th className="py-1 pr-2">Ticks</th><th className="py-1 pr-2">Profiles</th><th className="py-1 pr-2">Rank</th><th className="py-1">Last analysed</th></tr></thead><tbody>
+      {researchDiagnostics.map(row => <tr key={row.symbol} className="border-b border-gray-900"><td className="py-1 pr-2 text-gray-300">{row.marketName}</td><td className={`py-1 pr-2 ${row.status === 'STALE_FEED' || row.status === 'INSUFFICIENT_LIVE_TICKS' ? 'text-orange-400' : row.analysisComplete ? 'text-green-400' : 'text-sky-300'}`}>{row.status}</td><td className="py-1 pr-2 tabular-nums">{row.liveTicks}/{row.liveBufferSize}</td><td className="py-1 pr-2 tabular-nums">{row.profileEvaluations}/{row.profileCount}</td><td className="py-1 pr-2 tabular-nums">{row.rank ?? '—'}</td><td className="py-1 tabular-nums">{row.evaluationCompletedAt ? new Date(row.evaluationCompletedAt).toLocaleTimeString() : '—'}</td></tr>)}
     </tbody></table></div>
-    {researchCycle && <p className="mt-1 text-[9px] text-gray-500">Cycle {new Date(researchCycle.cycleStartedAt).toLocaleTimeString()}–{new Date(researchCycle.cycleCompletedAt).toLocaleTimeString()} · {researchCycle.rankingCount} ranked opportunities · {researchCycle.best ? `Leader: ${researchCycle.best.marketName} (${researchCycle.best.score.toFixed(0)})` : 'No current candidate'}.</p>}
+    {researchCycle && <p className="mt-1 text-[9px] text-gray-500">Cycle {new Date(researchCycle.cycleStartedAt).toLocaleTimeString()}–{new Date(researchCycle.cycleCompletedAt).toLocaleTimeString()} · {researchCycle.rankingCount} ranked opportunities · {researchCycle.best ? `Leader: ${researchCycle.best.marketName}` : 'No current candidate'}.</p>}
   </details>
   <div className="mb-1 grid grid-cols-3 gap-1 text-center text-[9px]">
     <div className="bg-black/50 rounded p-1"><span className="text-gray-400">Account balance</span><p className="text-white font-bold">{accountBalance === null ? 'Waiting…' : '$' + accountBalance.toFixed(2)}</p></div>

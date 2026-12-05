@@ -9,7 +9,7 @@ let memoryRows = [];
 
 export function paperProfile(signal = {}) {
   const targetApplies = ['Over/Under', 'Matches/Differs'].includes(signal.subTradeType);
-  return [signal.symbol || 'unknown', signal.tradeType || '', signal.subTradeType || '',
+  return [signal.accountId || 'unknown-account', signal.symbol || 'unknown', signal.tradeType || '',
     signal.option || '', targetApplies ? (signal.predictedDigit ?? 'na') : 'na',
     signal.duration ?? 'na', signal.timeframeUnit || '', signal.currency || ''].join('|');
 }
@@ -72,7 +72,7 @@ export function advancePaperTrials(symbol, quote, { now = Date.now(), pipSize } 
     const won = option === 'Over' ? digit > target : option === 'Under' ? digit < target
       : option === 'Matches' ? digit === target : option === 'Differs' ? digit !== target
       : option === 'Even' ? digit % 2 === 0 : digit % 2 === 1;
-    const row = { key: trial.key, symbol, tradeType: 'Digits', subTradeType: trial.signal.subTradeType,
+    const row = { key: trial.key, accountId: trial.signal.accountId || 'unknown-account', symbol, tradeType: 'Digits', subTradeType: trial.signal.subTradeType,
       option, predictedDigit: target, barrier: trial.signal.barrier ?? null,
       duration: trial.signal.duration, timeframeUnit: 'Ticks', currency: trial.quote.currency,
       askPrice: trial.quote.askPrice, payout: trial.quote.payout,
@@ -102,7 +102,7 @@ export function recordSettledContractOutcome(signal, { quote, profit, contractId
   const rows = readRows();
   if (contractId && rows.some(row => row.contractId === contractId)) return getPaperForwardSummary(signal);
   rows.push({
-    key, symbol: signal.symbol, tradeType: 'Digits', subTradeType: signal.subTradeType,
+    key, accountId: signal.accountId || 'unknown-account', symbol: signal.symbol, tradeType: 'Digits', subTradeType: signal.subTradeType,
     option: signal.option, predictedDigit: Number(signal.predictedDigit),
     duration: Number(signal.duration), timeframeUnit: 'Ticks',
     currency: quote?.currency || signal.currency || 'unknown',

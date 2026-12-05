@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { Brain, Activity, Zap, Play, Square, Cpu, CheckCircle2 } from 'lucide-react'
 import { MARKET_SYMBOLS, VOLATILITY_MARKETS, buildProposal } from '../services/tradingCore'
-import { rankLiveStrategyUniverse, findSelectedStrategyOpportunity } from '../services/strategyUniverse'
+import { evaluateAnalysisTool } from '../services/independentSystemStrategies.js'
 import { beginPaperTrial, advancePaperTrials, getPaperForwardSummary } from '../services/paperForwardCalibration'
 import { createMarketWindow, seedMarketWindow, appendLiveTick, isLiveReady } from '../services/liveMarketWindow'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
@@ -34,45 +34,6 @@ const OPTIONS = {
 }
 const TRADE_TIMEFRAME_RULES = TIMEFRAME_RULES
 const TRADE_TYPES=Object.keys(TIMEFRAME_RULES)
-const lastDigit=value=>{const s=String(value);const decimals=s.includes('.')?s.split('.')[1]:'';return Number((decimals || s).slice(-1))}
-const mean=values=>values.reduce((a,b)=>a+b,0)/(values.length||1)
-const analyseSeries=(prices,config)=>{
-  if(prices.length<80)return null
-  const recent=prices.slice(-100),deltas=recent.slice(1).map((v,i)=>v-recent[i])
-  const up=deltas.filter(v=>v>0).length,down=deltas.filter(v=>v<0).length,flat=deltas.length-up-down
-  const drift=mean(deltas),scale=mean(deltas.map(Math.abs))||1
-  const trend=Math.abs(drift)/scale
-  const digits=recent.map(lastDigit)
-  const freq=Array(10).fill(0);digits.forEach(d=>freq[d]++)
-  const target=Number(config.predictedDigit)
-  let option=config.option,barrier='',score=0,detail=''
-  if(config.tradeType==='Digits'){
-    const counts={Over:0,Under:0,Matches:0,Differs:0,Even:0,Odd:0}
-    digits.forEach(d=>{if(d>target)counts.Over++;if(d<target)counts.Under++;if(d===target)counts.Matches++;if(d!==target)counts.Differs++;if(d%2===0)counts.Even++;else counts.Odd++})
-    const pair= config.subTradeType==='Over/Under'?['Over','Under']:config.subTradeType==='Matches/Differs'?['Matches','Differs']:['Even','Odd']
-    const baseline=name=>config.subTradeType==='Over/Under'?(name==='Over'?(9-target)/10:target/10):config.subTradeType==='Matches/Differs'?(name==='Matches'?0.1:0.9):0.5
-    const candidates=pair.map(name=>({name,p:counts[name]/digits.length,base:baseline(name)}))
-    const chosen=option==='Both'?candidates.sort((x,y)=>(y.p-y.base)-(x.p-x.base))[0]:candidates.find(item=>item.name===option)
-    if(chosen){option=chosen.name;score=Math.round(Math.max(0,Math.min(90,50+(chosen.p-chosen.base)*400)))}
-    barrier=String(target);detail='Observed digit-frequency edge versus the contract baseline; heuristic setup score, not a calibrated win probability.'
-  }else{
-    const direction=drift>=0?'up':'down'
-    if(option==='Both')option=config.tradeType==='Vanillas'?(direction==='up'?'Call':'Put'):config.tradeType==='Touch & No Touch'?(trend>0.35?'Touch':'No Touch'):config.subTradeType==='Higher/Lower'?(direction==='up'?'Higher':'Lower'):direction==='up'?'Rise':'Fall'
-    const aligned=(direction==='up'?up:down)/deltas.length
-    score=Math.round(Math.min(90,50+Math.max(0,aligned-0.5)*100+Math.min(15,trend*30)))
-    if(['Higher/Lower'].includes(config.subTradeType)){option=option==='Rise'?'Higher':option==='Fall'?'Lower':option;const atr=mean(deltas.map(Math.abs));barrier=(direction==='up'?'+':'-')+Math.max(atr*2,Math.abs(prices.at(-1))*0.0001).toFixed(4)}
-    if(config.tradeType==='Multipliers')option=direction==='up'?'Up':'Down'
-    if(config.tradeType==='Turbos')option=direction==='up'?'Up':'Down'
-    if(config.tradeType==='Touch & No Touch'){
-      const atr=mean(deltas.map(Math.abs));barrier=(direction==='up'?'+':'-')+Math.max(atr*3,Math.abs(prices.at(-1))*0.0001).toFixed(4)
-    }
-    detail='Directional tick imbalance and drift; heuristic setup score, not a probability.'
-  }
-  if(config.tradeType==='Digits' && config.subTradeType==='Over/Under')option=option==='Both'?(freq.slice(0,5).reduce((a,b)=>a+b,0)>freq.slice(5).reduce((a,b)=>a+b,0)?'Over':'Under'):option
-  if(config.tradeType==='Digits' && config.subTradeType==='Matches/Differs' && option==='Both')option=freq[target]>1?'Matches':'Differs'
-  if(config.tradeType==='Digits' && config.subTradeType==='Even/Odd' && option==='Both')option=digits.filter(d=>d%2===0).length>=digits.length/2?'Even':'Odd'
-  return {option,barrier,score,spot:prices.at(-1),detail,up,down,flat}
-}
 
 export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setProgress,aiLogs,setAiLogs,finalSignal,setFinalSignal,intervalRef,onSignalGenerated,token,accountId,currency='USD'}){
   const [tradeType,setTradeType]=useState('Digits'),[subTradeType,setSubTradeType]=useState('Over/Under'),[option,setOption]=useState('Over')
@@ -82,7 +43,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
   const activeRule = getTimeframeRule(tradeType, subTradeType)
   const activeTimeframeUnit = activeRule.units.includes(timeframeUnit) ? timeframeUnit : activeRule.defaultUnit
   const addLog=msg=>setAiLogs(prev=>[...prev.slice(-1999),`[${new Date().toLocaleTimeString()}] ${msg}`])
-  configRef.current={tradeType,subTradeType,option,predictedDigit:Number(predictedDigit),...normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType),timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',analysisDuration,lastDigits,currency}
+  configRef.current={tradeType,subTradeType,option,predictedDigit:Number(predictedDigit),...normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType),timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',analysisDuration,lastDigits,currency,accountId}
   useEffect(()=>{if(SUB_TRADE_TYPES[tradeType]?.length)setSubTradeType(SUB_TRADE_TYPES[tradeType][0]);else setSubTradeType('')},[tradeType])
   useEffect(()=>{if(subTradeType&&OPTIONS[subTradeType])setOption(OPTIONS[subTradeType][0])},[subTradeType])
   useEffect(()=>{const rule=getTimeframeRule(tradeType,subTradeType),unit=rule?.defaultUnit||'Ticks';setTimeframeUnit(unit);setDurationValue(rule?.ranges?.[unit]?.[0]||1)},[tradeType])
@@ -101,7 +62,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
       const moves=recentValues.slice(1).map((value,index)=>value-recentValues[index])
       const upMoves=moves.filter(value=>value>0).length,downMoves=moves.filter(value=>value<0).length
       const marketCondition=moves.length<5?'Insufficient live movement context':upMoves>downMoves*1.25?'Bullish momentum':downMoves>upMoves*1.25?'Bearish momentum':'Mixed / range-bound'
-      const signal={...best.signal,id:`analysis-${best.symbol}-${nowSignal}`,source:'analysis-tool-live',market:label,entryPoint,entry:entryPoint,marketCondition,createdAt:nowSignal,setupScore:candidate.score,confidence:candidate.score,predictedDigit:config.tradeType==='Digits'?Number(config.predictedDigit):best.signal.predictedDigit,barrier:best.signal.barrier||(config.tradeType==='Digits'?String(config.predictedDigit):''),duration:best.signal.duration,timeframeUnit:best.signal.timeframeUnit,timeframeMode:config.timeframeMode || 'Selected',contractDuration:best.signal.contractTimeframe,expiryEpoch:best.signal.expiryEpoch,researchOnly:true}
+      const signal={...best.signal,id:`analysis-${best.symbol}-${nowSignal}`,source:'analysis-tool-live',accountId,market:label,entryPoint,entry:entryPoint,marketCondition,createdAt:nowSignal,setupScore:candidate.score,predictedDigit:config.tradeType==='Digits'?Number(config.predictedDigit):best.signal.predictedDigit,barrier:best.signal.barrier||(config.tradeType==='Digits'?String(config.predictedDigit):''),duration:best.signal.duration,timeframeUnit:best.signal.timeframeUnit,timeframeMode:config.timeframeMode || 'Selected',contractDuration:best.signal.contractTimeframe,expiryEpoch:best.signal.expiryEpoch,researchOnly:true}
       if(onSignalGenerated)onSignalGenerated(signal)
       lastEmittedSignalRef.current[signalKey]=nowSignal
       if(config.tradeType==='Digits'&&signal.timeframeUnit==='Ticks'&&!paperQuoteInFlightRef.current.has(signalKey)&&getPaperForwardSummary({...signal,currency:config.currency}).pending===0){
@@ -114,7 +75,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
           addLog(`Requesting quote-matched paper sample: ${label}; no purchase.`)
         }catch(error){paperQuoteInFlightRef.current.delete(signalKey);addLog(`Paper quote skipped: ${error.message}`)}
       }
-      addLog(`Thamira candidate published: ${label} | ${candidate.option} | relative score ${candidate.score}/94. Execution remains gated.`)
+      addLog(`Thamira identified a contract-fit opportunity: ${label} | ${candidate.option} | ${best.signal.rationale}`)
     }
   }
   useEffect(()=>{
@@ -191,20 +152,42 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
       if(scanInFlightRef.current)return
       scanInFlightRef.current=true
       try{
-        const ranked=await rankLiveStrategyUniverse(MARKET_SYMBOLS.map(symbol=>{
+        const marketSnapshots=MARKET_SYMBOLS.map(symbol=>{
           const window=windowsRef.current[symbol]
           return {
             symbol, name:VOLATILITY_MARKETS.find(([,marketSymbol])=>marketSymbol===symbol)?.[0]||symbol,
             prices:window?.values||[],
             livePrices:window ? window.values.filter((_,index)=>window.source[index]==='live') : [],
+            tickTimes:window?.liveTimes||[],
             lastLiveAt:window?.lastLiveAt||0,
             liveTicks:window?.liveTicks||0
           }
-        }),config,{now,maxAgeMs:5000,minLiveTicks:1})
-        const selectedBest=findSelectedStrategyOpportunity(ranked,config)
-        const marketCount=new Set(ranked.map(item=>item.symbol)).size
+        })
+        const selectedOptions=config.option==='Both'
+          ? (OPTIONS[config.subTradeType]||[]).filter(value=>value!=='Both') : [config.option]
+        const independentProfiles=selectedOptions.map(selectedOption=>{
+          const profile={tradeType:config.tradeType,subTradeType:config.subTradeType,option:selectedOption,
+            predictedDigit:Number(config.predictedDigit),barrier:config.barrier,
+            duration:Number(config.duration),timeframeUnit:config.timeframeUnit};
+          const learningBySymbol=Object.fromEntries(MARKET_SYMBOLS.map(symbol=>[symbol,
+            getPaperForwardSummary({...profile,symbol,currency:config.currency,accountId})]));
+          return {...profile,learningBySymbol};
+        })
+        const rawIndependentCandidates=evaluateAnalysisTool(marketSnapshots,independentProfiles,{minObservations:80})
+        const freshMarketCount=marketSnapshots.filter(m=>m.lastLiveAt&&now-m.lastLiveAt>=0&&now-m.lastLiveAt<=5000&&m.liveTicks>=1).length
+        const independentCandidates=rawIndependentCandidates.map(decision=>({
+          symbol:decision.symbol,
+          marketName:decision.marketName,
+          score:decision.setupScore,
+          qualified:true,
+          signal:{...decision,contractTimeframe:`${decision.duration} ${decision.timeframeUnit}`},
+          profile:{tradeType:decision.tradeType,subTradeType:decision.subTradeType,option:decision.option,duration:decision.duration,timeframeUnit:decision.timeframeUnit},
+          report:{candidate:{option:decision.option,score:decision.setupScore},sampleSize:decision.features?.observations||0}
+        }))
+        const selectedBest=independentCandidates[0]||null
+        const marketCount=freshMarketCount
         if(selectedBest?.qualified){
-          setFinalSignal({researchOnly:true,signalFound:true,market:selectedBest.marketName,tradeType:selectedBest.profile.tradeType,subTradeType:selectedBest.profile.subTradeType,option:selectedBest.signal.option,entryPoint:selectedBest.signal.entryPoint,contractDuration:selectedBest.signal.contractTimeframe,sampleSize:selectedBest.report.sampleSize,marketCount,score:selectedBest.score,detail:`Qualified signal for the selected contract and exact timeframe. Relative setup score only; not a calibrated win probability.`})
+          setFinalSignal({researchOnly:true,signalFound:true,market:selectedBest.marketName,tradeType:selectedBest.profile.tradeType,subTradeType:selectedBest.profile.subTradeType,option:selectedBest.signal.option,entryPoint:selectedBest.signal.entryPoint,contractDuration:selectedBest.signal.contractTimeframe,sampleSize:selectedBest.report.sampleSize,marketCount,detail:selectedBest.signal.rationale||'The selected contract passed its independent market and contract checks.'})
           if(activeRef.current)publishCandidate(selectedBest,config)
         }else{
           setFinalSignal({researchOnly:true,signalFound:false,marketCount,tradeType:config.tradeType,subTradeType:config.subTradeType,contractDuration:`${config.duration} ${config.timeframeUnit}`,detail:'Scan completed, but no qualified signal passed the selected contract, option and timeframe checks. Research candidates are not executable signals.'})
@@ -214,7 +197,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
           setProgress(Math.min(99,elapsed/cycleMs*100))
           if(elapsed>=cycleMs){cycleStartedAtRef.current=now;setProgress(0)}
 
-        }else if(!ranked.length&&now%15000<1000)addLog('Background research active: waiting for fresh live ticks across the market set.')
+        }else if(!independentCandidates.length&&now%15000<1000)addLog('Background research active: waiting for fresh live ticks across the market set.')
       }catch(error){addLog(`Strategy research error: ${error.message}`)}
       finally{scanInFlightRef.current=false}
     },1000)
@@ -249,7 +232,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
       {tradeType==='Digits'&&<div><label className="text-[10px] text-mwathe-gray uppercase font-bold">Target Digit (0-9)</label><input type="number" min="0" max="9" value={predictedDigit} onChange={e=>setPredictedDigit(e.target.value)} disabled={isAnalyzing} className="w-full bg-mwathe-black border border-gray-700 rounded-lg px-2 py-2 text-xs mt-1"/></div>}
     </div>
     {(isAnalyzing||progress>=100)&&<div className="rounded-xl p-3 border bg-mwathe-darkgray/50 border-mwathe-skyblue/30"><div className="flex items-center justify-between mb-2"><h3 className="text-xs font-bold flex items-center gap-1 text-mwathe-skyblue">{progress>=100?<><CheckCircle2 size={12}/> Scan complete</>:<><Activity size={12} className="animate-pulse"/> Scanning live markets...</>}</h3><span className="text-[10px] font-bold">{Math.round(progress)}%</span></div><div className="w-full bg-gray-800 h-2 rounded-full overflow-hidden"><motion.div className="h-full bg-gradient-to-r from-mwathe-orange to-mwathe-green" initial={{width:0}} animate={{width:`${progress}%`}}/></div></div>}
-    {finalSignal&&<div className="rounded-xl p-3 border border-amber-500/40 bg-amber-500/10"><p className="font-bold text-sm">{finalSignal.signalFound ? finalSignal.market : 'No qualified signal yet'}</p><p className="text-xs text-mwathe-gray">{finalSignal.marketCount} live markets · {finalSignal.tradeType}{finalSignal.subTradeType ? ' / '+finalSignal.subTradeType : ''} · Contract: {finalSignal.contractDuration}{finalSignal.signalFound ? ` · ${finalSignal.sampleSize} observations · Entry: ${finalSignal.entryPoint??'—'} · Thamira score ${finalSignal.score}/94` : ''}</p><p className="text-[10px] text-amber-300 mt-1">{finalSignal.detail}</p></div>}
+    {finalSignal&&<div className="rounded-xl p-3 border border-amber-500/40 bg-amber-500/10"><p className="font-bold text-sm">{finalSignal.signalFound ? finalSignal.market : 'No qualified signal yet'}</p><p className="text-xs text-mwathe-gray">{finalSignal.marketCount} live markets · {finalSignal.tradeType}{finalSignal.subTradeType ? ' / '+finalSignal.subTradeType : ''} · Contract: {finalSignal.contractDuration}{finalSignal.signalFound ? ` · ${finalSignal.sampleSize} observations · Entry: ${finalSignal.entryPoint??'—'}` : ''}</p><p className="text-[10px] text-amber-300 mt-1">{finalSignal.detail}</p></div>}
     <div className="bg-black rounded-xl border border-gray-800 overflow-hidden h-32 flex flex-col"><div className="bg-mwathe-darkgray px-3 py-1.5 flex items-center justify-between gap-2 border-b border-gray-800"><div className="flex items-center gap-2"><Zap size={12} className="text-mwathe-orange"/><span className="text-[10px] text-mwathe-orange font-bold">SYSTEM LOG</span></div><button type="button" onClick={async()=>{const copied=await copyLogFeed(aiLogs);addLog(copied?"📋 Complete log feed copied to clipboard.":"⚠️ Clipboard unavailable; try long-pressing a log entry.")}} className="text-[10px] font-semibold text-sky-300 px-2 py-1 rounded border border-gray-700 active:bg-gray-700">Copy all</button></div><div className="log-selectable flex-1 p-2 overflow-y-auto font-mono text-[10px] space-y-0.5">{aiLogs.length===0?<p className="text-gray-600">Waiting for live analysis...</p>:aiLogs.map((log,i)=><p key={i} className="text-mwathe-skyblue">{log}</p>)}</div></div>
     <div className="grid grid-cols-3 gap-2 pt-2"><button onClick={handleStart} disabled={isAnalyzing} className={`py-3 rounded-xl font-bold flex items-center justify-center gap-2 ${isAnalyzing?'bg-gray-800 text-gray-500':'bg-mwathe-green text-black'}`}><Play size={16}/> Start</button><button onClick={handleStop} disabled={!isAnalyzing} className={`py-3 rounded-xl font-bold flex items-center justify-center gap-2 ${!isAnalyzing?'bg-gray-800 text-gray-500':'bg-red-500 text-white'}`}><Square size={16}/> Stop</button><button onClick={handleReset} disabled={isAnalyzing} className={`py-3 rounded-xl font-bold flex items-center justify-center gap-2 ${isAnalyzing?'bg-gray-800 text-gray-500':'bg-gray-700 text-white'}`}><Activity size={16}/> Reset</button></div>
   </div>

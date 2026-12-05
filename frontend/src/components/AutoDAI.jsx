@@ -2,13 +2,16 @@ import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, ShieldCheck, Activity, Lock } from 'lucide-react'
 import { boundedNextStake, buildProposal, MARKET_SYMBOLS, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
-import { evaluateStrategyEnsemble, validateEntryWindow } from '../services/strategyIntelligence'
+import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getForwardContractCalibration } from '../services/contractOutcomeIntelligence'
-import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
+import { evaluateAccountRisk } from '../services/adaptiveTradingIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
-import { seedMarketHistory, recordMarketTick, getMarketBehaviorProfile, isMarketFresh, resetMarketBehaviorProfiles } from '../services/marketBehaviorIntelligence'
-import { assessCandidateConfidence, rankValidatedCandidates } from '../services/candidateDecisionIntelligence'
+import { validateProposalQuote } from '../services/derivContractValidation.js'
+import { seedMarketHistory, recordMarketTick, isMarketFresh, resetMarketBehaviorProfiles } from '../services/marketBehaviorIntelligence'
+import { evaluateAutoDAI } from '../services/independentSystemStrategies.js'
+import { recordSystemOutcome, summarizeSystemOutcomes, claimContractSettlement } from '../services/systemOutcomeLedger.js'
+import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -71,9 +74,11 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
   const historySeededRef = useRef(new Set())
   const pendingLiveTicksRef = useRef({})
   const lastLiveTickAtRef = useRef({})
+  const liveTickTimesRef = useRef({})
   const pipSizeBySymbolRef = useRef({})
   const pendingProposalRef = useRef(null)
   const pendingEntryRef = useRef(null)
+  const settledContractsRef = useRef(new Set())
   const autoExitRequestedRef = useRef(new Set())
   const contractUnavailableUntilRef = useRef({})
   const lastScanStatusRef = useRef('')
@@ -131,6 +136,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                 historySeededRef.current.add(symbol)
                 queuedTicks.forEach(tick => recordMarketTick(symbol, tick.quote, tick.timestamp, tick.pipSize ?? historyPipSize))
                 if (queuedTicks.length) lastLiveTickAtRef.current[symbol] = queuedTicks.at(-1).timestamp
+                if (queuedTicks.length) liveTickTimesRef.current[symbol] = queuedTicks.map(tick=>tick.timestamp).slice(-200)
                 delete pendingLiveTicksRef.current[symbol]
               }
             }
@@ -146,6 +152,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
               tickHistoryRef.current[symbol] = [...current, liveTick.quote].slice(-500)
               if (liveTick.pipSize !== null && liveTick.pipSize !== undefined && Number.isInteger(Number(liveTick.pipSize))) pipSizeBySymbolRef.current[symbol] = Number(liveTick.pipSize)
               lastLiveTickAtRef.current[symbol] = liveTick.timestamp
+              liveTickTimesRef.current[symbol] = [...(liveTickTimesRef.current[symbol]||[]),liveTick.timestamp].slice(-200)
               recordMarketTick(symbol, liveTick.quote, liveTick.timestamp, liveTick.pipSize)
             }
             if (msg.msg_type === 'contracts_for' && pendingProposalRef.current?.reqId === msg.req_id) {
@@ -162,6 +169,8 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                 addLog(`⛔ ${pending.proposal.contract_type} unavailable on ${rejectedSymbol} (${reason}). Skipping this market for 60s; no order sent.`)
                 if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 300)
               } else {
+                const quoteRequestedAt=Date.now()
+                if(pendingEntryRef.current){pendingEntryRef.current.quoteRequestedAt=quoteRequestedAt;pendingEntryRef.current.proposalContractType=pending.proposal.contract_type}
                 websocket.send(JSON.stringify({...pending.proposal,req_id:Date.now()}))
               }
             }
@@ -173,6 +182,17 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                 if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1000)
               } else {
                 const signal = pendingEntryRef.current
+                const quoteValidation=validateProposalQuote(msg,{
+                  receivedAt:Number(signal?.quoteRequestedAt),now:Date.now(),maxAgeMs:5000,
+                  expectedSymbol:signal?.symbol,
+                  expectedContractType:signal?.proposalContractType
+                })
+                if(!quoteValidation.valid){
+                  pendingEntryRef.current=null
+                  addLog(`⛔ Proposal rejected: ${quoteValidation.reason}. No purchase sent.`)
+                  if(isRunningRef.current)nextTradeTimer.current=setTimeout(()=>executeTrade(),500)
+                  return
+                }
                 const isDemoAccount = /^VRTC/i.test(String(accountId || ''))
                 const calibration = getForwardContractCalibration(
                   signal, msg.proposal.currency || accountCurrencyRef.current, msg.proposal
@@ -212,6 +232,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                   }
                   pendingEntryRef.current = { ...recoverySignal, stake: recoveryPlan.stake, recoveryStakeLocked: true, recoveryPreviousStake: priorStake }
                   const adjustedProposal = buildProposal(pendingEntryRef.current, recoveryPlan.stake, accountCurrencyRef.current)
+                  pendingEntryRef.current.quoteRequestedAt=Date.now()
                   websocket.send(JSON.stringify(adjustedProposal))
                   return
                 }
@@ -253,7 +274,8 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
               if (!msg.error && msg.proposal_open_contract) {
                 const contract = msg.proposal_open_contract
                 if (contract.is_sold || contract.is_expired) {
-                  handleContractResult(parseFloat(contract.profit))
+                  const settledId=String(contract.contract_id||currentContract?.id||'')
+                  if(claimContractSettlement(settledContractsRef.current,settledId))handleContractResult(parseFloat(contract.profit),contract)
                   setCurrentContract(null)
                   autoExitRequestedRef.current.delete(contract.contract_id)
                 } else {
@@ -301,63 +323,60 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     try {
       const config = configRef.current
       const now = Date.now()
-      const candidates = (await Promise.all(MARKET_SYMBOLS
-        .filter(symbol => (contractUnavailableUntilRef.current[symbol] || 0) <= now
-          && historySeededRef.current.has(symbol) && isMarketFresh(symbol, now))
-        .map(async symbol => {
-          const ticks = tickHistoryRef.current[symbol] || []
-          const report = await evaluateStrategyEnsemble(ticks, {
-            tradeType: config.tradeType, subTradeType: config.subTradeType,
-            option: config.option, predictedDigit: Number(config.predictedDigit),
-            duration: config.durationValue, timeframeUnit: config.timeframeUnit, symbol,
-            pipSize: pipSizeBySymbolRef.current[symbol]
+      const opportunityMarkets=MARKET_SYMBOLS.map(symbol=>({
+        symbol,name:MARKET_LABEL_BY_SYMBOL[symbol]||symbol,
+        prices:tickHistoryRef.current[symbol]||[],
+        tickTimes:liveTickTimesRef.current[symbol]||[],
+        lastLiveAt:lastLiveTickAtRef.current[symbol]||0,
+        liveTicks:(tickHistoryRef.current[symbol]||[]).length
+      }))
+      const optionsForProfile=config.option==='Both'
+        ? (config.subTradeType==='Over/Under'?['Over','Under']
+          :config.subTradeType==='Matches/Differs'?['Matches','Differs']
+          :config.subTradeType==='Even/Odd'?['Even','Odd']
+          :config.subTradeType==='Rise/Fall'?['Rise','Fall']
+          :config.subTradeType==='Higher/Lower'?['Higher','Lower']
+          :config.subTradeType==='Touch/No Touch'?['Touch','No Touch']
+          :config.subTradeType==='Multipliers'||config.subTradeType==='Turbos'?['Up','Down']
+          :config.subTradeType==='Call/Put'?['Call','Put']:[]) : [config.option]
+      const independentProfiles=optionsForProfile.map(option=>{const profile={...config,option,barrier:config.tradeType==='Digits'&&['Over/Under','Matches/Differs'].includes(config.subTradeType)?String(config.predictedDigit):undefined,duration:Number(config.durationValue||config.duration||1),timeframeUnit:config.timeframeUnit||'Auto'};const timingBySymbol=Object.fromEntries(MARKET_SYMBOLS.map(symbol=>[symbol,resolveAutoContractTiming({tradeType:config.tradeType,subTradeType:config.subTradeType})]));const learningBySymbol=Object.fromEntries(MARKET_SYMBOLS.map(symbol=>{const prices=tickHistoryRef.current[symbol]||[],recent=prices.slice(-21),moves=recent.slice(1).map((value,index)=>Math.abs(value-recent[index])),meanMove=moves.reduce((sum,value)=>sum+value,0)/Math.max(1,moves.length);const dynamicBarrier=config.tradeType==='Touch & No Touch'?(recent.at(-1)>=recent[0]?'+':'-')+(meanMove*3).toFixed(8):config.subTradeType==='Higher/Lower'?(option==='Higher'?'+':'-')+(meanMove*2).toFixed(8):profile.barrier;const exactProfile={...profile,...timingBySymbol[symbol],symbol,barrier:dynamicBarrier};return [symbol,summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.AUTOD_AI,accountId,profile:exactProfile})]}));return {...profile,learningBySymbol,timingBySymbol}})
+      const independentCandidates=evaluateAutoDAI(opportunityMarkets,independentProfiles,{minObservations:80})
+      const independentByKey=new Map(independentCandidates.map(item=>[`${item.symbol}|${item.option}`,item]))
+      const candidates=[]
+      for(const symbol of MARKET_SYMBOLS){
+        if((contractUnavailableUntilRef.current[symbol]||0)>now
+          || !historySeededRef.current.has(symbol) || !isMarketFresh(symbol,now))continue
+        const ticks=tickHistoryRef.current[symbol]||[]
+        const liveAt=lastLiveTickAtRef.current[symbol]||0
+        if(!liveAt||now-liveAt>5000)continue
+        const prices=ticks.slice(-21)
+        const moves=prices.slice(1).map((value,index)=>value-prices[index])
+        const atr=moves.reduce((sum,value)=>sum+Math.abs(value),0)/Math.max(1,moves.length)
+        const decisionByOption=optionsForProfile
+          .map(selectedOption=>independentByKey.get(`${symbol}|${selectedOption}`))
+          .filter(Boolean)
+        for(const decision of decisionByOption){
+          candidates.push({
+            symbol,ticks,atr,drift:ticks.at(-1)-ticks.at(-16),
+            score:decision.setupScore,signal:decision,option:decision.option,
+            researchedAt:now,sourceTickAt:liveAt,independentDecision:decision
           })
-          const candidate = report.candidate || report.watchCandidate
-          if (!candidate) return null
-          const selectedSignal = {
-            symbol, tradeType: config.tradeType, subTradeType: config.subTradeType,
-            option: config.option === 'Both' ? candidate.option : config.option,
-            predictedDigit: Number(config.predictedDigit), duration: config.durationValue,
-            timeframeUnit: config.timeframeUnit
-          }
-          const prices = ticks.slice(-21)
-          const moves = prices.slice(1).map((value, index) => value - prices[index])
-          const atr = moves.reduce((sum, value) => sum + Math.abs(value), 0) / Math.max(1, moves.length)
-          const marketProfile = getMarketBehaviorProfile(symbol, now)
-          const thamira = assessCandidateConfidence({
-            candidate, report, marketProfile, signal: selectedSignal,
-            ticks, pipSize: pipSizeBySymbolRef.current[symbol]
-          })
-          return {
-            symbol, ticks, atr, drift: ticks.at(-1) - ticks.at(-16),
-            score: candidate.score, edge: Number(candidate.evidence?.conservativeEdge ?? 0),
-            marketProfile, thamira, signal: selectedSignal, report,
-            option: candidate.option, qualified: Boolean(report.candidate),
-            researchedAt: now, sourceTickAt: lastLiveTickAtRef.current[symbol]
-          }
-        }))).filter(Boolean)
-
+        }
+      }
+      candidates.sort((a,b)=>b.score-a.score)
       if (generation !== researchGenerationRef.current || !isRunningRef.current) return
-      const executableCandidates = rankValidatedCandidates(candidates.filter(item =>
-        item.qualified && item.thamira?.qualified
-        && !getAdaptiveStrategyStatus(item.signal, now).blocked
-      ))
-      latestOpportunityRef.current = executableCandidates[0] || null
-      if (!executableCandidates.length) {
-        const scanState = candidates.length ? 'awaiting-qualified-setup' : 'building-live-evidence'
+      latestOpportunityRef.current = candidates[0] || null
+      if (!candidates.length) {
+        const scanState = independentCandidates.length ? 'awaiting-contract-fit' : 'building-live-evidence'
         if (lastScanStatusRef.current !== scanState) {
-          addLog(candidates.length
-            ? 'Scanning 13 markets; no setup has cleared the evidence and contract checks yet.'
+          addLog(independentCandidates.length
+            ? 'Scanning 13 markets; no fresh contract-fit opportunity is ready yet.'
             : 'Scanning 13 markets; live market evidence is still building.')
           lastScanStatusRef.current = scanState
         }
       } else {
         lastScanStatusRef.current = ''
-        // Research continues while a trade is open; execution is invoked only when
-        // the current trade lifecycle has no pending proposal, entry or contract.
-        if (!pendingProposalRef.current && !pendingEntryRef.current && !currentContract) {
-          executeTrade()
-        }
+        if (!pendingProposalRef.current && !pendingEntryRef.current && !currentContract) executeTrade()
       }
     } catch (error) {
       console.error('AutoD research cycle failed:', error)
@@ -385,7 +404,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     const selectedOption = config.option === 'Both' ? best.option : config.option
     const target = config.tradeType === 'Digits' ? (config.subTradeType === 'Over/Under' ? Math.max(1, Math.min(8, Number(config.predictedDigit) || 5)) : Math.max(0, Math.min(9, Number(config.predictedDigit) || 0))) : Number(config.predictedDigit)
     const opportunityLabel = `${config.tradeType} / ${config.subTradeType || 'default'} / ${selectedOption}`
-    addLog(`Opportunity selected: ${opportunityLabel} | ${marketLabel} (${symbol}) | validation index ${best.thamira.confidenceIndex}/100 (not a win probability) | conservative edge ${(best.edge * 100).toFixed(1)} points | setup rank ${best.score}.`)
+    addLog(`Opportunity selected: ${opportunityLabel} | ${marketLabel} (${symbol}) | ${best.signal.rationale}`)
     const isDown = ['Fall','Lower','Down','Put','No Touch','Under','Odd','Differs'].includes(selectedOption)
     if (config.tradeType !== 'Digits' && config.tradeType !== 'Accumulators' && config.tradeType !== 'Touch & No Touch' && ((direction==='up' && isDown) || (direction==='down' && !isDown))) {
       addLog('Selected direction conflicts with current tick trend; no trade sent.')
@@ -394,7 +413,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     }
 
     const barrier = config.tradeType === 'Digits' ? (config.subTradeType==='Over/Under'||config.subTradeType==='Matches/Differs'?String(target):'')
-      : (config.tradeType==='Touch & No Touch'||config.subTradeType==='Higher/Lower') ? ((config.tradeType==='Touch & No Touch'?direction==='down':isDown)?'-':'+')+Math.max(atr*(config.tradeType==='Touch & No Touch'?3:2),Math.abs(ticks.at(-1))*0.0001).toFixed(4) : ''
+      : (config.tradeType==='Touch & No Touch'||config.subTradeType==='Higher/Lower') ? String(best.signal.barrier||'') : ''
     try {
       const timing = resolveAutoContractTiming({tradeType:config.tradeType,subTradeType:config.subTradeType,prices:ticks})
       const signal = {symbol,tradeType:config.tradeType,subTradeType:config.subTradeType,option:selectedOption,predictedDigit:target,barrier,duration:timing.duration,timeframeUnit:timing.timeframeUnit,timeframeMode:'Auto',createdAt:Date.now(),sourceTickAt:lastLiveTickAtRef.current[symbol],expiryEpoch:timing.expiryEpoch,growthRate:0.01,multiplier:100,takeProfit:Math.max(0.01,(parseFloat(config.targetProfit)||0)-sessionRef.current.pl),contractStopLoss:Math.max(0.01,(parseFloat(config.stopLoss)||0)+sessionRef.current.pl)}
@@ -408,23 +427,21 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
         addLog(`🛡️ Account guard: ${accountRisk.message}. New entries stopped.`)
         isRunningRef.current = false; setIsRunning(false); return
       }
-      const adaptiveStatus = getAdaptiveStrategyStatus(signal)
-      if (adaptiveStatus.blocked) { addLog(`🧠 Strategy recovery pause: this exact strategy is cooling down across all markets.`); nextTradeTimer.current = setTimeout(() => runResearchCycle(), Math.max(500, adaptiveStatus.blockedUntil - Date.now())); return }
       const proposal = buildProposal(signal,sessionRef.current.stake,accountCurrencyRef.current)
       const reqId = Date.now()
-      pendingProposalRef.current = {proposal,reqId}; pendingEntryRef.current = { ...signal, stake: sessionRef.current.stake }
+      pendingProposalRef.current = {proposal,reqId}; pendingEntryRef.current = { ...signal, stake: sessionRef.current.stake, quoteRequestedAt: null }
       addLog(`🔎 Live setup ${selectedOption}; validating ${proposal.contract_type} with Deriv.`)
       socket.send(JSON.stringify({contracts_for:symbol,req_id:reqId}))
     } catch (error) { addLog(`⛔ ${error.message}`); nextTradeTimer.current = setTimeout(() => runResearchCycle(), 1000) }
   }
 
-  const handleContractResult = (profit) => {
+  const handleContractResult = (profit, settledContract = null) => {
     const session = sessionRef.current
     const config = configRef.current
     session.totalTrades += 1
     const settledSignal = pendingEntryRef.current || {}
-    const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI', accountType: /^VRTC/i.test(String(accountId || '')) ? 'demo' : 'real', quote: settledSignal.quote })
-    recordAdaptiveOutcome(settledSignal, { profit, stake: session.stake, bot: 'AutoD AI' })
+    const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: settledContract?.contract_id ?? currentContract?.id, bot: 'AutoD AI', accountType: /^VRTC/i.test(String(accountId || '')) ? 'demo' : 'real', quote: settledSignal.quote })
+    recordSystemOutcome({ systemId: TRADING_SYSTEMS.AUTOD_AI, accountId, profile: settledSignal, outcome: { contractId: settledContract?.contract_id ?? currentContract?.id, profit, stake: settledSignal.stake ?? session.stake, askPrice: settledSignal.quote?.ask_price, payout: settledSignal.quote?.payout, settledAt: Date.now() } })
     recoveryLedgerRef.current = recordRecoveryOutcome(recoveryLedgerRef.current, { profit, baseStakeWinProfit: Number(settledSignal.baseStakeWinProfit) || 0 })
     if (outcomeStats) addLog(`Settled ${outcomeStats.trades} exact-profile contracts; ${outcomeStats.wins} wins, ${outcomeStats.losses} losses.`)
     pendingEntryRef.current = null
@@ -449,7 +466,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     if (isRunningRef.current) { addLog(`P/L: ${session.pl.toFixed(2)} | Trades: ${session.totalTrades}`); nextTradeTimer.current=setTimeout(()=>executeTrade(),1000) }
   }
 
-  const startBot = () => { setValidationError(''); if (!balanceReady || accountBalanceRef.current === null || !Number.isFinite(accountBalanceRef.current)) { setValidationError('Waiting for the selected account balance to be confirmed.'); return }; if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; recoveryLedgerRef.current=createRecoveryLedger(parseFloat(stake)||0.35); shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; historySeededRef.current=new Set(); pendingLiveTicksRef.current={}; lastLiveTickAtRef.current={}; latestOpportunityRef.current=null; researchGenerationRef.current += 1; researchInFlightRef.current=null; if(researchTimerRef.current) clearTimeout(researchTimerRef.current); resetMarketBehaviorProfiles(); MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); runResearchCycle() }
+  const startBot = () => { setValidationError(''); if (!balanceReady || accountBalanceRef.current === null || !Number.isFinite(accountBalanceRef.current)) { setValidationError('Waiting for the selected account balance to be confirmed.'); return }; if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; recoveryLedgerRef.current=createRecoveryLedger(parseFloat(stake)||0.35); settledContractsRef.current.clear(); shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; historySeededRef.current=new Set(); pendingLiveTicksRef.current={}; lastLiveTickAtRef.current={}; liveTickTimesRef.current={}; latestOpportunityRef.current=null; researchGenerationRef.current += 1; researchInFlightRef.current=null; if(researchTimerRef.current) clearTimeout(researchTimerRef.current); resetMarketBehaviorProfiles(); MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); runResearchCycle() }
   const stopBot = () => { setIsRunning(false); isRunningRef.current = false; researchGenerationRef.current += 1; if (nextTradeTimer.current) { clearTimeout(nextTradeTimer.current); nextTradeTimer.current = null }; if (researchTimerRef.current) { clearTimeout(researchTimerRef.current); researchTimerRef.current = null }; latestOpportunityRef.current = null; addLog(`⏹️ AI stopped new entries; any open contract remains monitored until settlement.`) }
   const resetBot = () => {
     if (isRunningRef.current || currentContract) return

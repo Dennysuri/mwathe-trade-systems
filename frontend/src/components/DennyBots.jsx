@@ -2,9 +2,13 @@ import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, Activity } from 'lucide-react'
 import { buildProposal, isFreshSignal, calculateDennyRecoveryStake, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { validateEntryWindow } from '../services/strategyIntelligence'
+import { validateProposalQuote } from '../services/derivContractValidation.js'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
+import { evaluateDennyBots } from '../services/independentSystemStrategies.js'
+import { recordSystemOutcome, summarizeSystemOutcomes } from '../services/systemOutcomeLedger.js'
+import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
@@ -29,45 +33,6 @@ const TRADE_TIMEFRAME_RULES = TIMEFRAME_RULES
 
 const roundStake = (value) => Math.round(value * 100) / 100
 
-const getQuoteDigit = value => { const text=String(value); const decimals=text.includes('.')?text.split('.')[1]:''; return Number((decimals||text).slice(-1)) }
-const analyzeDigitTrade = (tickHistory, predictedDigit, option, subTradeType) => {
-  if (tickHistory.length < 50) return { confidence: 0, signal: null, reasons: ['Gathering at least 50 live ticks.'] }
-  const digits = tickHistory.map(getQuoteDigit)
-  const target = Math.max(0,Math.min(9,parseInt(predictedDigit,10)||0))
-  const previous = digits.at(-1)
-  const transitions = digits.slice(0,-1).reduce((out,d,i)=>{if(d===previous)out.push(digits[i+1]);return out},[])
-  if (transitions.length < 8) return { confidence: 0, signal: null, reasons: ['Insufficient repeated-state transitions.'] }
-  const rate = predicate => (transitions.filter(predicate).length+1)/(transitions.length+2)
-  let choices
-  if (subTradeType==='Over/Under') choices=[{name:'Over',p:rate(d=>d>target),base:(9-target)/10},{name:'Under',p:rate(d=>d<target),base:target/10}]
-  else if (subTradeType==='Matches/Differs') choices=[{name:'Matches',p:rate(d=>d===target),base:0.1},{name:'Differs',p:rate(d=>d!==target),base:0.9}]
-  else choices=[{name:'Even',p:rate(d=>d%2===0),base:0.5},{name:'Odd',p:rate(d=>d%2===1),base:0.5}]
-  const chosen=option==='Both'?choices.sort((x,y)=>(y.p-y.base)-(x.p-x.base))[0]:choices.find(x=>x.name===option)
-  if(!chosen)return {confidence:0,signal:null,reasons:['Unsupported digit option.']}
-  const edge=chosen.p-chosen.base
-  const confidence=Math.max(0,Math.min(90,Math.round(50+edge*400)))
-  return {confidence,signal:chosen.name,reasons:[`Observed conditional rate ${(chosen.p*100).toFixed(1)}% vs baseline ${(chosen.base*100).toFixed(1)}% over ${transitions.length} matching transitions.`]}
-}
-
-const analyzePriceTrade = (tickHistory) => {
-  if (tickHistory.length < 20) return { confidence: 10, signal: 'CALL', reasons: ['Gathering data...'] }
-  const ticks = tickHistory
-  const recent = ticks.slice(-20)
-  const upCount = recent.filter((t, i, arr) => i > 0 && t > arr[i-1]).length
-  const trendConf = (upCount / 19) * 100
-  const momentum = ticks[ticks.length - 1] - ticks[ticks.length - 10]
-  
-  let confidence = 30
-  let reasons = []
-  if (trendConf > 60) { confidence += 30; reasons.push('Strong uptrend') }
-  else if (trendConf < 40) { confidence += 30; reasons.push('Strong downtrend') }
-  if (momentum > 0) { confidence += 20; reasons.push('Positive momentum') }
-  else { confidence += 20; reasons.push('Negative momentum') }
-  
-  const signal = trendConf > 50 ? 'CALL' : 'PUT'
-  return { confidence: Math.min(confidence, 99), signal, reasons }
-}
-
 export default function DennyBots({ token, accountId, currency = 'USD', balanceReady = false, onBalanceUpdate, signals = [], connectedMode = false, onConnectedModeChange = () => {}, analysisRunning = false, onAnalysisStop = () => {} }) {
   const [selectedMarket, setSelectedMarket] = useState('Volatility 100 (1s) Index')
   const [tradeType, setTradeType] = useState('Digits')
@@ -80,7 +45,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const [targetProfit, setTargetProfit] = useState('50.00')
   const [stopLoss, setStopLoss] = useState('20.00')
   const [martingaleFactor, setMartingaleFactor] = useState('1.5')
-  const [minConfidence, setMinConfidence] = useState('70')
   
   const [isRunning, setIsRunning] = useState(false)
   const [wsConnected, setWsConnected] = useState(false)
@@ -93,7 +57,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const [losses, setLosses] = useState(0)
   const [currentStake, setCurrentStake] = useState(1.00)
   const [consecutiveLosses, setConsecutiveLosses] = useState(0)
-  const [confidenceScore, setConfidenceScore] = useState(0)
   
   const logRef = useRef(null)
   const shouldAutoScrollRef = useRef(true)
@@ -103,6 +66,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   balanceReadyRef.current = balanceReady
   const reqIdRef = useRef(1)
   const tickHistoryRef = useRef([])
+  const lastLiveTickAtRef = useRef(0)
+  const liveTickTimesRef = useRef([])
   const tickSubscriptionRef = useRef(null)
   const currentStakeRef = useRef(1.00)
   const sessionPLRef = useRef(0.00)
@@ -182,6 +147,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
             }
             if (msg.msg_type === 'tick' && Number.isFinite(Number(msg.tick?.quote))) {
               tickHistoryRef.current = [...tickHistoryRef.current, Number(msg.tick.quote)].slice(-500)
+              lastLiveTickAtRef.current = Date.now()
+              liveTickTimesRef.current = [...liveTickTimesRef.current,lastLiveTickAtRef.current].slice(-200)
             }
             if (msg.msg_type === 'balance' && Number.isFinite(Number(msg.balance?.balance)) && onBalanceUpdate) {
               onBalanceUpdate(Number(msg.balance.balance))
@@ -324,61 +291,69 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           await wsRequest({ ticks_history: symbol, count: 50, end: 'latest', style: 'ticks' })
           await new Promise(r => setTimeout(r, 2000))
         }
+        if(!lastLiveTickAtRef.current||Date.now()-lastLiveTickAtRef.current>5000){
+          addLog('Waiting for a fresh live tick on the selected market.',true)
+          await new Promise(r=>setTimeout(r,500))
+          continue
+        }
 
-        let independentOption = option
+        let independentOption = option, selectedIndependentSignal = null
         if (!connectedMode) {
-          addLog('🔬 Analyzing market setup...')
-          let analysis
-
-          if (tradeType === 'Digits') {
-            analysis = analyzeDigitTrade(tickHistoryRef.current, predictedDigit, option, subTradeType)
-          } else {
-            analysis = analyzePriceTrade(tickHistoryRef.current)
-          }
-
-          if (option === 'Both') {
-            if (tradeType === 'Digits') independentOption = analysis.signal
-            else if (tradeType === 'Ups & Downs') independentOption = subTradeType === 'Higher/Lower' ? (analysis.signal === 'CALL' ? 'Higher' : 'Lower') : (analysis.signal === 'CALL' ? 'Rise' : 'Fall')
-            else if (tradeType === 'Vanillas') independentOption = analysis.signal === 'CALL' ? 'Call' : 'Put'
-            else if (tradeType === 'Multipliers' || tradeType === 'Turbos') independentOption = analysis.signal === 'CALL' ? 'Up' : 'Down'
-            else if (tradeType === 'Touch & No Touch') independentOption = analysis.confidence >= 70 ? 'Touch' : 'No Touch'
-          }
-
-          setConfidenceScore(analysis.confidence)
-          addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
-
-          const minConf = Math.max(parseFloat(minConfidence) || 70, (consecutiveLossesRef.current >= 1 || sessionPLRef.current < -0.005) ? (tradeType === 'Digits' ? 82 : 80) : 0)
-          if (analysis.confidence < minConf) {
-            addLog(`⏸️ Setup score ${analysis.confidence} below threshold ${minConf}. No trade.`)
-            await new Promise(r => setTimeout(r, 1500))
+          addLog('🔬 Evaluating the selected market with Denny Bots strategy...')
+          const symbol=SYMBOL_MAP[selectedMarket]
+          const candidateOptions=option==='Both'
+            ? (subTradeType==='Over/Under'?['Over','Under']
+              :subTradeType==='Matches/Differs'?['Matches','Differs']
+              :subTradeType==='Even/Odd'?['Even','Odd']
+              :subTradeType==='Rise/Fall'?['Rise','Fall']
+              :subTradeType==='Higher/Lower'?['Higher','Lower']
+              :subTradeType==='Touch/No Touch'?['Touch','No Touch']
+              :subTradeType==='Multipliers'||subTradeType==='Turbos'?['Up','Down']
+              :subTradeType==='Call/Put'?['Call','Put']:[]) : [independentOption]
+          const dennyMarket={symbol, name:selectedMarket, prices:tickHistoryRef.current, tickTimes:liveTickTimesRef.current, lastLiveAt:lastLiveTickAtRef.current}
+          const dennyRecent=tickHistoryRef.current.slice(-21)
+          const dennyMoves=dennyRecent.slice(1).map((value,index)=>Math.abs(value-dennyRecent[index]))
+          const dennyBarrierStep=Math.max(dennyMoves.reduce((sum,value)=>sum+value,0)/Math.max(1,dennyMoves.length)*2,Math.abs(dennyRecent.at(-1)||1)*0.0001)
+          const dennyTouchBarrier=(dennyRecent.at(-1)>=dennyRecent[0]?'+':'-')+dennyBarrierStep.toFixed(4)
+          const dennyDecisions=candidateOptions.map(candidateOption=>{
+            const needsBarrier=tradeType==='Touch & No Touch'||(tradeType==='Ups & Downs'&&subTradeType==='Higher/Lower')
+            const barrier=tradeType==='Digits'?String(predictedDigit):tradeType==='Touch & No Touch'?dennyTouchBarrier:needsBarrier?(candidateOption==='Lower'?'-':'+')+dennyBarrierStep.toFixed(4):undefined
+            const profile={tradeType,subTradeType,option:candidateOption,predictedDigit:Number(predictedDigit),barrier,duration:Number(durationValue),timeframeUnit}
+            const learning=summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.DENNY_BOTS,accountId,profile:{...profile,symbol}})
+            return evaluateDennyBots(dennyMarket,{...profile,learning})
+          }).filter(Boolean).sort((a,b)=>b.setupScore-a.setupScore)
+          const dennyDecision=dennyDecisions[0]
+          if(!dennyDecision){
+            addLog('No contract-specific Denny setup passed its independent strategy checks; no order sent.')
+            await new Promise(r=>setTimeout(r,1000))
             continue
           }
-
-          addLog('Setup threshold met. Checking contract availability...')
+          selectedIndependentSignal=dennyDecision
+          independentOption=dennyDecision.option
+          addLog(`Denny selected a contract-fit setup: ${dennyDecision.rationale}`)
+          addLog('Checking exact Deriv contract availability...')
         } else {
           addLog('Waiting for a fresh Analysis Tool signal...', true)
         }
-
         let proposalReq
         let executionSignal = null
         if (connectedMode) {
-          const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id) && ((consecutiveLossesRef.current < 1 && sessionPLRef.current >= -0.005) || Number(item.setupScore || item.confidence || 0) >= 82))
+          const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id))
           if (!signal) { await new Promise(r => setTimeout(r, 1000)); continue }
           consumedSignalsRef.current.add(signal.id)
           executionSignal = signal
           const market = VOLATILITY_INDICES.find(name => SYMBOL_MAP[name] === signal.symbol)
           if (!market) { addLog('Rejected signal: unsupported market.'); continue }
           setSelectedMarket(market); setTradeType(signal.tradeType); setSubTradeType(signal.subTradeType || ''); setOption(signal.option); setPredictedDigit(String(signal.predictedDigit ?? predictedDigit)); setDurationValue(Number(signal.duration || durationValue)); setTimeframeUnit(signal.timeframeUnit || timeframeUnit); setDurationValue(Number(signal.duration || durationValue))
-          addLog(`Analysis signal received: ${market} | ${signal.tradeType} / ${signal.subTradeType || ''} / ${signal.option} | Thamira ${signal.setupScore || 0}/94`)
+          addLog(`Analysis signal received: ${market} | ${signal.tradeType} / ${signal.subTradeType || ''} / ${signal.option}`)
           const marketHistory = await wsRequest({ ticks_history: signal.symbol, count: 250, end: 'latest', style: 'ticks' })
           if (marketHistory.history?.prices?.length) tickHistoryRef.current = marketHistory.history.prices.map(Number).filter(Number.isFinite).slice(-500)
           else { addLog('Signal market history unavailable; waiting for a fresh signal.'); await new Promise(r => setTimeout(r, 500)); continue }
           proposalReq = buildProposal(signal, roundStake(currentStakeRef.current), currency)
-          setConfidenceScore(Number(signal.setupScore || signal.confidence || 0))
         } else {
           const symbol = SYMBOL_MAP[selectedMarket]
           const tradeStake = roundStake(currentStakeRef.current)
-          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(['Touch & No Touch'].includes(tradeType)||subTradeType==='Higher/Lower')?(down?'-':'+')+distance.toFixed(4):''; const timing = normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,...timing,timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',createdAt:Date.now(),expiryEpoch:Date.now()/1000+Number(timing.duration)*({Ticks:1,Seconds:1,Minutes:60,Hours:3600}[timing.timeframeUnit]||1)}
+          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(tradeType==='Touch & No Touch'||subTradeType==='Higher/Lower')?(selectedIndependentSignal?.barrier||''):''; const timing = normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,...timing,timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',createdAt:Date.now(),expiryEpoch:Date.now()/1000+Number(timing.duration)*({Ticks:1,Seconds:1,Minutes:60,Hours:3600,Days:86400}[timing.timeframeUnit]||1)}
           executionSignal = signal
           proposalReq = buildProposal(signal, tradeStake, currency)
         }
@@ -391,7 +366,14 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         }
 
         addLog(`Requesting ${proposalReq.contract_type} proposal on ${proposalReq.underlying_symbol}...`)
+        const quoteRequestedAt=Date.now()
         const proposalRes = await wsRequest(proposalReq)
+        const quoteValidation=validateProposalQuote(proposalRes,{
+          receivedAt:quoteRequestedAt,now:Date.now(),maxAgeMs:5000,
+          expectedSymbol:proposalReq.underlying_symbol,
+          expectedContractType:proposalReq.contract_type
+        })
+        if(!quoteValidation.valid)throw new Error(`Proposal rejected: ${quoteValidation.reason}. No purchase sent.`)
         const proposal = proposalRes.proposal
         if (!proposal?.id || !Number.isFinite(Number(proposal.ask_price)) || Number(proposal.ask_price) <= 0) {
           throw new Error('Deriv returned an incomplete or invalid trade proposal. No order was sent.')
@@ -411,6 +393,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         const profit = parseFloat(contractResult.profit || 0)
         const isWin = profit > 0
         const performance = recordContractOutcome(executionSignal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Denny Bots' })
+        recordSystemOutcome({ systemId: TRADING_SYSTEMS.DENNY_BOTS, accountId, profile: executionSignal, outcome: { contractId: contractResult.contract_id, profit, stake: currentStakeRef.current, askPrice: proposal.ask_price, payout: proposal.payout, settledAt: Date.now() } })
         if (performance) addLog(`Thamira history: ${performance.trades} settled for this exact setup; win rate ${performance.winRate === null ? 'n/a' : (performance.winRate * 100).toFixed(1) + '%'}.`)
         totalTradesRef.current += 1
         sessionPLRef.current += profit
@@ -469,10 +452,10 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
     setIsRunning(true)
     sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0; consecutiveLossesRef.current = 0
     currentStakeRef.current = parseFloat(stake)
-    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(parseFloat(stake)); setConfidenceScore(0); shouldAutoScrollRef.current=true
+    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(parseFloat(stake)); shouldAutoScrollRef.current=true
     addLog('🚀 DENNY BOT STARTED')
     addLog(`Market: ${selectedMarket} | Stake: $${stake} | Martingale: ${martingaleFactor}x`)
-    addLog(`Target: $${targetProfit} | Stop: $${stopLoss} | Min Conf: ${minConfidence}%`)
+    addLog(`Target: ${targetProfit} | Stop: ${stopLoss}`)
     runTradeCycle()
   }
 
@@ -482,7 +465,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
     sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0; consecutiveLossesRef.current = 0
     const base = parseFloat(stake) || 1
     currentStakeRef.current = base
-    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(base); setConfidenceScore(0)
+    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(base);
     setLogs([])
     try { localStorage.removeItem('mwathe:denny-bots-logs:v1') } catch {}
     shouldAutoScrollRef.current=true
@@ -525,7 +508,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         {tradeType === 'Digits' && subTradeType === 'Over/Under' && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold">Digit (0-9)</label><input type="number" min="0" max="9" value={predictedDigit} onChange={e => setPredictedDigit(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>}
         </>}
         <div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Stake</label><input type="number" step="0.01" value={stake} onChange={e => setStake(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Martingale</label><input type="number" step="0.1" value={martingaleFactor} onChange={e => setMartingaleFactor(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div></div>
-        {!connectedMode && (<div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Min Confidence %</label><input type="number" min="50" max="95" value={minConfidence} onChange={e => setMinConfidence(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Current Setup Score</label><div className={`w-full border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 font-bold ${confidenceScore >= 70 ? 'text-green-400' : confidenceScore >= 50 ? 'text-orange-400' : 'text-red-400'}`}>{confidenceScore.toFixed(0)}%</div></div></div>)}
         <div className="grid grid-cols-2 gap-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Target</label><input type="number" step="0.01" value={targetProfit} onChange={e => setTargetProfit(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Stop Loss</label><input type="number" step="0.01" value={stopLoss} onChange={e => setStopLoss(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div></div>
       </div>
       <div className="bg-gray-900 rounded-lg p-2 border border-green-500/30 mb-2 flex-shrink-0"><h3 className="text-white font-bold text-xs mb-1 flex items-center gap-1"><TrendingUp size={12} className="text-green-500" /> Performance</h3><div className="grid grid-cols-4 gap-1 text-center"><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">P/L</p><p className={`font-bold text-xs ${currentPL >= 0 ? 'text-green-500' : 'text-red-500'}`}>{currentPL >= 0 ? '+' : ''}{currentPL.toFixed(2)}</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Win Rate</p><p className="text-sky-400 font-bold text-xs">{winRate}%</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Trades</p><p className="text-white font-bold text-xs">{totalTrades}</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Next</p><p className="text-orange-400 font-bold text-xs">{currentStake.toFixed(2)}</p></div></div></div>
