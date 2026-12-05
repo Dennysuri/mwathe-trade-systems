@@ -165,7 +165,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                 if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 300)
               } else {
                 const quoteRequestedAt=Date.now()
-                if(pendingEntryRef.current)pendingEntryRef.current.quoteRequestedAt=quoteRequestedAt
+                if(pendingEntryRef.current){pendingEntryRef.current.quoteRequestedAt=quoteRequestedAt;pendingEntryRef.current.proposalContractType=pending.proposal.contract_type}
                 websocket.send(JSON.stringify({...pending.proposal,req_id:Date.now()}))
               }
             }
@@ -180,7 +180,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                 const quoteValidation=validateProposalQuote(msg,{
                   receivedAt:Number(signal?.quoteRequestedAt),now:Date.now(),maxAgeMs:5000,
                   expectedSymbol:signal?.symbol,
-                  expectedContractType:msg.echo_req?.contract_type
+                  expectedContractType:signal?.proposalContractType
                 })
                 if(!quoteValidation.valid){
                   pendingEntryRef.current=null
