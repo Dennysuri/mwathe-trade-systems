@@ -5,6 +5,7 @@ import { validateEntryWindow } from '../services/strategyIntelligence'
 import { evaluateForwardCalibrationGate } from '../services/forwardCalibrationGate'
 import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
 import { rankLiveStrategyUniverse } from '../services/strategyUniverse'
+import { evaluateAutomatedBot } from '../services/independentSystemStrategies.js'
 import { getForwardContractCalibration, recordContractOutcome } from '../services/contractOutcomeIntelligence'
 import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
@@ -399,6 +400,22 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
       liveTicks: liveTickCountRef.current[symbol] || 0
     }))
     const selectedConfig = researchConfigRef.current
+    const selectedOptions=selectedConfig.option==='Both'
+      ? (selectedConfig.subTradeType==='Over/Under'?['Over','Under']
+        : selectedConfig.subTradeType==='Matches/Differs'?['Matches','Differs']
+        : selectedConfig.subTradeType==='Even/Odd'?['Even','Odd']
+        : selectedConfig.subTradeType==='Rise/Fall'?['Rise','Fall']
+        : selectedConfig.subTradeType==='Higher/Lower'?['Higher','Lower']
+        : selectedConfig.subTradeType==='Touch/No Touch'?['Touch','No Touch']
+        : selectedConfig.subTradeType==='Multipliers'||selectedConfig.subTradeType==='Turbos'?['Up','Down']
+        : selectedConfig.subTradeType==='Call/Put'?['Call','Put']:[]) : [selectedConfig.option]
+    const independentByKey=new Map()
+    for(const market of markets){
+      for(const selectedOption of selectedOptions){
+        const decision=evaluateAutomatedBot(market,{...selectedConfig,option:selectedOption})
+        if(decision)independentByKey.set(`${market.symbol}|${selectedOption}`,decision)
+      }
+    }
     const universe = await rankLiveStrategyUniverse(markets, selectedConfig, {
       now: Date.now(), maxAgeMs: 5000, minLiveTicks: 1,
       onMarketDiagnostics: setResearchDiagnostics,
@@ -417,10 +434,12 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         && Number(profile.duration) === Number(selectedConfig.duration)
       const exactOption = !selectedConfig.option || selectedConfig.option === 'Both'
         || item.signal?.option === selectedConfig.option
+      const independentDecision=independentByKey.get(`${item.symbol}|${item.signal?.option}`)
+      if(independentDecision)item.independentDecision=independentDecision
       return profile.tradeType === selectedConfig.tradeType
         && profile.subTradeType === (selectedConfig.subTradeType || '')
-        && exactTimeframe && exactOption && item.qualified === true
-    })
+        && exactTimeframe && exactOption && item.qualified === true && Boolean(independentDecision)
+    }).sort((a,b)=>(b.independentDecision?.setupScore||0)-(a.independentDecision?.setupScore||0))
     latestResearchRef.current = { updatedAt: now, candidates: eligible, marketCount: freshMarketCount }
     return eligible
   }
