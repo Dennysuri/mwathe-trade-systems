@@ -134,10 +134,8 @@ function vanillaExpiryStats(prices,profile,tickTimes=[]) {
   const expiryEpoch=expiryEpochForProfile(profile);
   const times=finite(tickTimes).slice(-100);
   if(!expiryEpoch||times.length<20)return null;
-  const intervals=times.slice(1).map((value,index)=>value-times[index]).filter(value=>value>0&&value<=60000);
-  if(intervals.length<15)return null;
-  const sorted=[...intervals].sort((a,b)=>a-b);
-  const tickIntervalMs=sorted[Math.floor(sorted.length/2)];
+  const tickIntervalMs=medianTickIntervalMs(times);
+  if(!tickIntervalMs)return null;
   const remainingMs=expiryEpoch*1000-Date.now();
   if(remainingMs<=0)return null;
   const horizonTicks=Math.ceil(remainingMs/tickIntervalMs);
@@ -182,10 +180,28 @@ function wilsonLowerBound(successes,total,z=1.96) {
   return Math.max(0,(p+z2/(2*total)-z*Math.sqrt(p*(1-p)/total+z2/(4*total*total)))/den);
 }
 
+function medianTickIntervalMs(tickTimes=[]) {
+  const times=finite(tickTimes).slice(-100);
+  const intervals=times.slice(1).map((value,index)=>value-times[index]).filter(value=>value>0&&value<=60000);
+  if(intervals.length<15)return null;
+  const sorted=[...intervals].sort((a,b)=>a-b);
+  return sorted[Math.floor(sorted.length/2)];
+}
+
+function estimateHorizonTicks(profile,tickTimes=[]) {
+  const duration=Number(profile.duration);
+  if(!Number.isFinite(duration)||duration<1)return null;
+  if(profile.timeframeUnit==='Ticks')return Number.isInteger(duration)?duration:null;
+  const seconds={Seconds:1,Minutes:60,Hours:3600,Days:86400}[profile.timeframeUnit];
+  const interval=medianTickIntervalMs(tickTimes);
+  if(!seconds||!interval)return null;
+  return Math.ceil(duration*seconds*1000/interval);
+}
+
 /** First-passage barrier model. Tick durations only: seconds/minutes need timestamped tick-rate evidence. */
-function touchPathStats(prices,profile) {
-  const horizon=Number(profile.duration),barrier=Number(profile.barrier);
-  if(profile.timeframeUnit!=='Ticks'||!Number.isInteger(horizon)||horizon<1||horizon>100
+function touchPathStats(prices,profile,tickTimes=[]) {
+  const horizon=estimateHorizonTicks(profile,tickTimes),barrier=Number(profile.barrier);
+  if(!Number.isInteger(horizon)||horizon<1||horizon>400
     ||!Number.isFinite(barrier)||barrier===0)return null;
   const direction=barrier>0?1:-1,distance=Math.abs(barrier),hits=[];
   const startAt=Math.max(0,prices.length-500);
@@ -224,7 +240,7 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
       let evidence;
       if(profile.tradeType==='Digits') evidence=evaluateDigitEvent(prices,profile,market.pipSize);
       else if(profile.tradeType==='Accumulators') evidence=accumulatorStats(prices);
-      else if(profile.tradeType==='Touch & No Touch') evidence=touchPathStats(prices,profile);
+      else if(profile.tradeType==='Touch & No Touch') evidence=touchPathStats(prices,profile,market.tickTimes);
       else if(profile.tradeType==='Multipliers') evidence=multiplierStats(prices,profile.option);
       else if(profile.tradeType==='Turbos') evidence=turboImpulseStats(prices,profile.option);
       else if(profile.tradeType==='Vanillas') evidence=vanillaExpiryStats(prices,profile,market.tickTimes);
@@ -340,7 +356,7 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
         evidence=vanillaExpiryStats(prices,effectiveProfile,market.tickTimes);if(!evidence)continue;
         score=eventScore+Math.min(45,evidence.wilsonLower*55)+Math.min(15,evidence.observations/20);
       }else if(effectiveProfile.tradeType==='Touch & No Touch'){
-        evidence=touchPathStats(prices,effectiveProfile);if(!evidence)continue;
+        evidence=touchPathStats(prices,effectiveProfile,market.tickTimes);if(!evidence)continue;
         score=eventScore+Math.min(45,evidence.wilsonLower*55)+Math.min(15,evidence.observations/20);
       }else if(profile.tradeType==='Accumulators'){
         evidence=accumulatorStats(prices);
