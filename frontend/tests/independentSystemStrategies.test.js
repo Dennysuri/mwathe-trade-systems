@@ -31,6 +31,20 @@ test('each system emits its own identity and independently evaluated result',()=
   }
 });
 
+test('each system uses a distinct digit evidence model',()=>{
+  const digitPrices=Array.from({length:180},(_,i)=>100+((i%10)/100));
+  const digitMarket={...market(),prices:digitPrices,pipSize:2};
+  const digitProfile={tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:4,barrier:'4',duration:1,timeframeUnit:'Ticks'};
+  const analysis=evaluateAnalysisTool([digitMarket],[digitProfile])[0];
+  const automated=evaluateAutomatedBot(digitMarket,digitProfile);
+  const autod=evaluateAutoDAI([digitMarket],[digitProfile],{minObservations:80})[0];
+  const denny=evaluateDennyBots(digitMarket,digitProfile);
+  assert.ok(analysis?.features?.effectiveObservations);
+  assert.ok(automated?.features?.transitionSamples);
+  assert.ok(autod?.features?.totalVariation!==undefined);
+  assert.ok(denny?.features?.runLength);
+});
+
 test('system-specific settled history adjusts ranking without being called a probability',()=>{
   const baseline=evaluateAutomatedBot(market(),profile);
   const trained=evaluateAutomatedBot(market(),{...profile,learning:{
