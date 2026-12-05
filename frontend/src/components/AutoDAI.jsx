@@ -2,14 +2,13 @@ import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, ShieldCheck, Activity, Lock } from 'lucide-react'
 import { boundedNextStake, buildProposal, MARKET_SYMBOLS, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
-import { evaluateStrategyEnsemble, validateEntryWindow } from '../services/strategyIntelligence'
+import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getForwardContractCalibration } from '../services/contractOutcomeIntelligence'
-import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
+import { evaluateAccountRisk } from '../services/adaptiveTradingIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { validateProposalQuote } from '../services/derivContractValidation.js'
-import { seedMarketHistory, recordMarketTick, getMarketBehaviorProfile, isMarketFresh, resetMarketBehaviorProfiles } from '../services/marketBehaviorIntelligence'
-import { assessCandidateConfidence, rankValidatedCandidates } from '../services/candidateDecisionIntelligence'
+import { seedMarketHistory, recordMarketTick, isMarketFresh, resetMarketBehaviorProfiles } from '../services/marketBehaviorIntelligence'
 import { evaluateAutoDAI } from '../services/independentSystemStrategies.js'
 import { recordSystemOutcome } from '../services/systemOutcomeLedger.js'
 import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
@@ -337,66 +336,41 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
       const independentProfiles=optionsForProfile.map(option=>({...config,option,duration:Number(config.durationValue||config.duration||1),timeframeUnit:config.timeframeUnit||'Auto'}))
       const independentCandidates=evaluateAutoDAI(opportunityMarkets,independentProfiles,{minObservations:80})
       const independentByKey=new Map(independentCandidates.map(item=>[`${item.symbol}|${item.option}`,item]))
-      const candidates = (await Promise.all(MARKET_SYMBOLS
-        .filter(symbol => (contractUnavailableUntilRef.current[symbol] || 0) <= now
-          && historySeededRef.current.has(symbol) && isMarketFresh(symbol, now))
-        .map(async symbol => {
-          const ticks = tickHistoryRef.current[symbol] || []
-          const report = await evaluateStrategyEnsemble(ticks, {
-            tradeType: config.tradeType, subTradeType: config.subTradeType,
-            option: config.option, predictedDigit: Number(config.predictedDigit),
-            duration: config.durationValue, timeframeUnit: config.timeframeUnit, symbol,
-            pipSize: pipSizeBySymbolRef.current[symbol]
+      const candidates=[]
+      for(const symbol of MARKET_SYMBOLS){
+        if((contractUnavailableUntilRef.current[symbol]||0)>now
+          || !historySeededRef.current.has(symbol) || !isMarketFresh(symbol,now))continue
+        const ticks=tickHistoryRef.current[symbol]||[]
+        const liveAt=lastLiveTickAtRef.current[symbol]||0
+        if(!liveAt||now-liveAt>5000)continue
+        const prices=ticks.slice(-21)
+        const moves=prices.slice(1).map((value,index)=>value-prices[index])
+        const atr=moves.reduce((sum,value)=>sum+Math.abs(value),0)/Math.max(1,moves.length)
+        const decisionByOption=optionsForProfile
+          .map(selectedOption=>independentByKey.get(`${symbol}|${selectedOption}`))
+          .filter(Boolean)
+        for(const decision of decisionByOption){
+          candidates.push({
+            symbol,ticks,atr,drift:ticks.at(-1)-ticks.at(-16),
+            score:decision.setupScore,signal:decision,option:decision.option,
+            researchedAt:now,sourceTickAt:liveAt,independentDecision:decision
           })
-          const candidate = report.candidate || report.watchCandidate
-          if (!candidate) return null
-          const independentDecision=independentByKey.get(`${symbol}|${candidate.option}`)
-          if(!independentDecision)return null
-          const selectedSignal = {
-            symbol, tradeType: config.tradeType, subTradeType: config.subTradeType,
-            option: config.option === 'Both' ? candidate.option : config.option,
-            predictedDigit: Number(config.predictedDigit), duration: config.durationValue,
-            timeframeUnit: config.timeframeUnit
-          }
-          const prices = ticks.slice(-21)
-          const moves = prices.slice(1).map((value, index) => value - prices[index])
-          const atr = moves.reduce((sum, value) => sum + Math.abs(value), 0) / Math.max(1, moves.length)
-          const marketProfile = getMarketBehaviorProfile(symbol, now)
-          const thamira = assessCandidateConfidence({
-            candidate, report, marketProfile, signal: selectedSignal,
-            ticks, pipSize: pipSizeBySymbolRef.current[symbol]
-          })
-          return {
-            symbol, ticks, atr, drift: ticks.at(-1) - ticks.at(-16),
-            score: candidate.score, edge: Number(candidate.evidence?.conservativeEdge ?? 0),
-            marketProfile, thamira, signal: selectedSignal, report,
-            option: candidate.option, qualified: Boolean(report.candidate),
-            researchedAt: now, sourceTickAt: lastLiveTickAtRef.current[symbol],
-            independentDecision
-          }
-        }))).filter(Boolean)
-
+        }
+      }
+      candidates.sort((a,b)=>b.score-a.score)
       if (generation !== researchGenerationRef.current || !isRunningRef.current) return
-      const executableCandidates = rankValidatedCandidates(candidates.filter(item =>
-        item.qualified && item.thamira?.qualified
-        && !getAdaptiveStrategyStatus(item.signal, now).blocked
-      ))
-      latestOpportunityRef.current = executableCandidates[0] || null
-      if (!executableCandidates.length) {
-        const scanState = candidates.length ? 'awaiting-qualified-setup' : 'building-live-evidence'
+      latestOpportunityRef.current = candidates[0] || null
+      if (!candidates.length) {
+        const scanState = independentCandidates.length ? 'awaiting-contract-fit' : 'building-live-evidence'
         if (lastScanStatusRef.current !== scanState) {
-          addLog(candidates.length
-            ? 'Scanning 13 markets; no setup has cleared the evidence and contract checks yet.'
+          addLog(independentCandidates.length
+            ? 'Scanning 13 markets; no fresh contract-fit opportunity is ready yet.'
             : 'Scanning 13 markets; live market evidence is still building.')
           lastScanStatusRef.current = scanState
         }
       } else {
         lastScanStatusRef.current = ''
-        // Research continues while a trade is open; execution is invoked only when
-        // the current trade lifecycle has no pending proposal, entry or contract.
-        if (!pendingProposalRef.current && !pendingEntryRef.current && !currentContract) {
-          executeTrade()
-        }
+        if (!pendingProposalRef.current && !pendingEntryRef.current && !currentContract) executeTrade()
       }
     } catch (error) {
       console.error('AutoD research cycle failed:', error)
@@ -424,7 +398,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     const selectedOption = config.option === 'Both' ? best.option : config.option
     const target = config.tradeType === 'Digits' ? (config.subTradeType === 'Over/Under' ? Math.max(1, Math.min(8, Number(config.predictedDigit) || 5)) : Math.max(0, Math.min(9, Number(config.predictedDigit) || 0))) : Number(config.predictedDigit)
     const opportunityLabel = `${config.tradeType} / ${config.subTradeType || 'default'} / ${selectedOption}`
-    addLog(`Opportunity selected: ${opportunityLabel} | ${marketLabel} (${symbol}) | validation index ${best.thamira.confidenceIndex}/100 (not a win probability) | conservative edge ${(best.edge * 100).toFixed(1)} points | setup rank ${best.score}.`)
+    addLog(`Opportunity selected: ${opportunityLabel} | ${marketLabel} (${symbol}) | independent setup rank ${best.score}/100 (not a win probability).`)
     const isDown = ['Fall','Lower','Down','Put','No Touch','Under','Odd','Differs'].includes(selectedOption)
     if (config.tradeType !== 'Digits' && config.tradeType !== 'Accumulators' && config.tradeType !== 'Touch & No Touch' && ((direction==='up' && isDown) || (direction==='down' && !isDown))) {
       addLog('Selected direction conflicts with current tick trend; no trade sent.')
@@ -447,8 +421,6 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
         addLog(`🛡️ Account guard: ${accountRisk.message}. New entries stopped.`)
         isRunningRef.current = false; setIsRunning(false); return
       }
-      const adaptiveStatus = getAdaptiveStrategyStatus(signal)
-      if (adaptiveStatus.blocked) { addLog(`🧠 Strategy recovery pause: this exact strategy is cooling down across all markets.`); nextTradeTimer.current = setTimeout(() => runResearchCycle(), Math.max(500, adaptiveStatus.blockedUntil - Date.now())); return }
       const proposal = buildProposal(signal,sessionRef.current.stake,accountCurrencyRef.current)
       const reqId = Date.now()
       pendingProposalRef.current = {proposal,reqId}; pendingEntryRef.current = { ...signal, stake: sessionRef.current.stake, quoteRequestedAt: null }
@@ -464,7 +436,6 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     const settledSignal = pendingEntryRef.current || {}
     const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI', accountType: /^VRTC/i.test(String(accountId || '')) ? 'demo' : 'real', quote: settledSignal.quote })
     recordSystemOutcome({ systemId: TRADING_SYSTEMS.AUTOD_AI, accountId, profile: settledSignal, outcome: { contractId: currentContract?.id, profit, stake: settledSignal.stake ?? session.stake, askPrice: settledSignal.quote?.ask_price, payout: settledSignal.quote?.payout, settledAt: Date.now() } })
-    recordAdaptiveOutcome(settledSignal, { profit, stake: session.stake, bot: 'AutoD AI' })
     recoveryLedgerRef.current = recordRecoveryOutcome(recoveryLedgerRef.current, { profit, baseStakeWinProfit: Number(settledSignal.baseStakeWinProfit) || 0 })
     if (outcomeStats) addLog(`Settled ${outcomeStats.trades} exact-profile contracts; ${outcomeStats.wins} wins, ${outcomeStats.losses} losses.`)
     pendingEntryRef.current = null
