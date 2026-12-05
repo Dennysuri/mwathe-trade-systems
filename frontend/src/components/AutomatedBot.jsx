@@ -289,21 +289,45 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
 
   const wsRequest = (request) => {
     return new Promise((resolve, reject) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return reject(new Error('WebSocket not connected'))
+      const socket = wsRef.current
+      if (!socket || socket.readyState !== WebSocket.OPEN) return reject(new Error('WebSocket not connected'))
       const req_id = reqIdRef.current++
+      let timeoutId = null
+      let settled = false
+      const cleanup = () => {
+        if (timeoutId) clearTimeout(timeoutId)
+        socket.removeEventListener('message', onMessage)
+        socket.removeEventListener('close', onClose)
+        socket.removeEventListener('error', onError)
+      }
+      const finish = (callback, value) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        callback(value)
+      }
       const onMessage = (event) => {
         try {
           const msg = JSON.parse(event.data)
-          if (msg.req_id === req_id) {
-            wsRef.current.removeEventListener('message', onMessage)
-            if (msg.error) reject(new Error(msg.error.message || 'API Error'))
-            else resolve(msg)
-          }
-        } catch (e) {}
+          if (msg.req_id !== req_id) return
+          if (msg.error) finish(reject, new Error(msg.error.message || 'Deriv API error'))
+          else finish(resolve, msg)
+        } catch (error) {
+          if (error instanceof SyntaxError) return
+          finish(reject, error)
+        }
       }
-      wsRef.current.addEventListener('message', onMessage)
-      wsRef.current.send(JSON.stringify({ ...request, req_id }))
-      setTimeout(() => { wsRef.current.removeEventListener('message', onMessage); reject(new Error('Timeout')) }, 15000)
+      const onClose = () => finish(reject, new Error('Deriv connection closed while waiting for a response'))
+      const onError = () => finish(reject, new Error('Deriv connection error while waiting for a response'))
+      socket.addEventListener('message', onMessage)
+      socket.addEventListener('close', onClose, { once: true })
+      socket.addEventListener('error', onError, { once: true })
+      timeoutId = setTimeout(() => finish(reject, new Error(`Deriv request timed out (${Object.keys(request).find(key => request[key] === 1) || 'request'}).`)), 15000)
+      try {
+        socket.send(JSON.stringify({ ...request, req_id }))
+      } catch (error) {
+        finish(reject, error)
+      }
     })
   }
 
