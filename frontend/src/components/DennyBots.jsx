@@ -329,7 +329,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           await new Promise(r => setTimeout(r, 2000))
         }
 
-        let independentOption = option
+        let independentOption = option, selectedIndependentSignal = null
         if (!connectedMode) {
           addLog('🔬 Evaluating the selected market with Denny Bots strategy...')
           let analysis = { confidence: 0, signal: null, reasons: [] }
@@ -347,9 +347,10 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           const dennyRecent=tickHistoryRef.current.slice(-21)
           const dennyMoves=dennyRecent.slice(1).map((value,index)=>Math.abs(value-dennyRecent[index]))
           const dennyBarrierStep=Math.max(dennyMoves.reduce((sum,value)=>sum+value,0)/Math.max(1,dennyMoves.length)*2,Math.abs(dennyRecent.at(-1)||1)*0.0001)
+          const dennyTouchBarrier=(dennyRecent.at(-1)>=dennyRecent[0]?'+':'-')+dennyBarrierStep.toFixed(4)
           const dennyDecisions=candidateOptions.map(candidateOption=>{
             const needsBarrier=tradeType==='Touch & No Touch'||(tradeType==='Ups & Downs'&&subTradeType==='Higher/Lower')
-            const barrier=tradeType==='Digits'?String(predictedDigit):needsBarrier?(candidateOption==='Lower'||candidateOption==='No Touch'?'-':'+')+dennyBarrierStep.toFixed(4):undefined
+            const barrier=tradeType==='Digits'?String(predictedDigit):tradeType==='Touch & No Touch'?dennyTouchBarrier:needsBarrier?(candidateOption==='Lower'?'-':'+')+dennyBarrierStep.toFixed(4):undefined
             return evaluateDennyBots(dennyMarket,{
               tradeType,subTradeType,option:candidateOption,predictedDigit:Number(predictedDigit),
               barrier,duration:Number(durationValue),timeframeUnit
@@ -361,6 +362,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
             await new Promise(r=>setTimeout(r,1000))
             continue
           }
+          selectedIndependentSignal=dennyDecision
           independentOption=dennyDecision.option
           analysis.confidence=dennyDecision.setupScore
           analysis.reasons=[dennyDecision.rationale]
@@ -397,7 +399,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         } else {
           const symbol = SYMBOL_MAP[selectedMarket]
           const tradeStake = roundStake(currentStakeRef.current)
-          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(['Touch & No Touch'].includes(tradeType)||subTradeType==='Higher/Lower')?(down?'-':'+')+distance.toFixed(4):''; const timing = normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,...timing,timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',createdAt:Date.now(),expiryEpoch:Date.now()/1000+Number(timing.duration)*({Ticks:1,Seconds:1,Minutes:60,Hours:3600}[timing.timeframeUnit]||1)}
+          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):tradeType==='Touch & No Touch'?(selectedIndependentSignal?.barrier||''):subTradeType==='Higher/Lower'?(down?'-':'+')+distance.toFixed(4):''; const timing = normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,...timing,timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',createdAt:Date.now(),expiryEpoch:Date.now()/1000+Number(timing.duration)*({Ticks:1,Seconds:1,Minutes:60,Hours:3600}[timing.timeframeUnit]||1)}
           executionSignal = signal
           proposalReq = buildProposal(signal, tradeStake, currency)
         }
