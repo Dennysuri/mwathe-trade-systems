@@ -94,6 +94,15 @@ test('Analysis Tool and Automated Bot use the first-passage model for tick-based
   assert.match(automated.barrier,/^[+-]/);
 });
 
+test('AutoD evaluates stable Accumulator regimes even when no volatility shock is present',()=>{
+  const calm=Array.from({length:180},(_,i)=>100+Math.sin(i/5)*0.002+Math.sin(i/17)*0.001);
+  const candidate=evaluateAutoDAI([{symbol:'R_10',name:'R_10',prices:calm,lastLiveAt:Date.now()}],[
+    {tradeType:'Accumulators',subTradeType:'',option:'Accumulate',duration:10,timeframeUnit:'Ticks'}
+  ],{minObservations:80});
+  assert.ok(candidate.length>0);
+  assert.equal(candidate[0].contractType,'ACCU');
+});
+
 test('Higher and Lower derive signed contract barriers before becoming executable',()=>{
   const higher={tradeType:'Ups & Downs',subTradeType:'Higher/Lower',option:'Higher',duration:5,timeframeUnit:'Ticks'};
   const lower={...higher,option:'Lower'};
