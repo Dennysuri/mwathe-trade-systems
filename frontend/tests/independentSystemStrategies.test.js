@@ -68,7 +68,7 @@ test('Touch and No Touch use first-passage survival over the same signed barrier
   assert.ok(avoid);
   assert.equal(hit.barrier,avoid.barrier);
   assert.ok(hit.features.observations>=50);
-  assert.ok(Math.abs(hit.features.hitRate+avoid.features.hitRate-1)<1e-9);
+  assert.ok(Math.abs(hit.features.successRate+avoid.features.successRate-1)<1e-9);
   assert.match(hit.rationale,/first-passage/);
   assert.equal(evaluateDennyBots(market(),{...touch,timeframeUnit:'Seconds'}),null);
 });
