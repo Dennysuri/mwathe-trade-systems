@@ -94,6 +94,17 @@ test('Analysis Tool and Automated Bot use the first-passage model for tick-based
   assert.match(automated.barrier,/^[+-]/);
 });
 
+test('Higher and Lower derive signed contract barriers before becoming executable',()=>{
+  const higher={tradeType:'Ups & Downs',subTradeType:'Higher/Lower',option:'Higher',duration:5,timeframeUnit:'Ticks'};
+  const lower={...higher,option:'Lower'};
+  const analysisHigher=evaluateAnalysisTool([market()],[higher])[0];
+  const automatedLower=evaluateAutomatedBot(market(),lower);
+  const dennyHigher=evaluateDennyBots(market(),higher);
+  assert.ok(analysisHigher?.barrier?.startsWith('+'));
+  assert.ok(automatedLower?.barrier?.startsWith('-'));
+  assert.ok(dennyHigher?.barrier?.startsWith('+'));
+});
+
 test('Multipliers and Turbos use dedicated contract-family models while Vanillas fail closed without expiry evidence',()=>{
   const multiplier=evaluateDennyBots(market(),{tradeType:'Multipliers',subTradeType:'Multipliers',option:'Up',duration:1,timeframeUnit:'Ticks'});
   const turbo=evaluateDennyBots(market(),{tradeType:'Turbos',subTradeType:'Turbos',option:'Up',duration:5,timeframeUnit:'Ticks'});
