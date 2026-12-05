@@ -5,6 +5,7 @@ import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
+import { evaluateDennyBots } from '../services/independentSystemStrategies.js'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
@@ -344,8 +345,33 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
             else if (tradeType === 'Touch & No Touch') independentOption = analysis.confidence >= 70 ? 'Touch' : 'No Touch'
           }
 
+          const symbol=SYMBOL_MAP[selectedMarket]
+          const candidateOptions=option==='Both'
+            ? (subTradeType==='Over/Under'?['Over','Under']
+              :subTradeType==='Matches/Differs'?['Matches','Differs']
+              :subTradeType==='Even/Odd'?['Even','Odd']
+              :subTradeType==='Rise/Fall'?['Rise','Fall']
+              :subTradeType==='Higher/Lower'?['Higher','Lower']
+              :subTradeType==='Touch/No Touch'?['Touch','No Touch']
+              :subTradeType==='Multipliers'||subTradeType==='Turbos'?['Up','Down']
+              :subTradeType==='Call/Put'?['Call','Put']:[]) : [independentOption]
+          const dennyMarket={symbol, name:selectedMarket, prices:tickHistoryRef.current, lastLiveAt:Date.now()}
+          const dennyDecisions=candidateOptions.map(candidateOption=>evaluateDennyBots(dennyMarket,{
+            tradeType,subTradeType,option:candidateOption,predictedDigit:Number(predictedDigit),
+            barrier:tradeType==='Digits'?String(predictedDigit):undefined,
+            duration:Number(durationValue),timeframeUnit
+          })).filter(Boolean).sort((a,b)=>b.setupScore-a.setupScore)
+          const dennyDecision=dennyDecisions[0]
+          if(!dennyDecision){
+            addLog('No contract-specific Denny setup passed its independent strategy checks; no order sent.')
+            await new Promise(r=>setTimeout(r,1000))
+            continue
+          }
+          independentOption=dennyDecision.option
+          analysis.confidence=dennyDecision.setupScore
+          analysis.reasons=[dennyDecision.rationale]
           setConfidenceScore(analysis.confidence)
-          addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
+          addLog(`📊 Denny setup score: ${analysis.confidence}/100 | ${dennyDecision.rationale}`)
 
           const minConf = Math.max(parseFloat(minConfidence) || 70, (consecutiveLossesRef.current >= 1 || sessionPLRef.current < -0.005) ? (tradeType === 'Digits' ? 82 : 80) : 0)
           if (analysis.confidence < minConf) {
