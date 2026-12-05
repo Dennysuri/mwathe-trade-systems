@@ -272,7 +272,7 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
     const shock=f.fastVol/Math.max(f.mediumVol,Number.EPSILON);
     const shift=Math.abs(f.fastMean-f.slowMean)/Math.max(f.vol,Number.EPSILON);
     const eventScore=Math.min(40,Math.abs(shock-1)*22)+Math.min(30,shift*12)+Math.min(20,f.efficiency*20);
-    if(eventScore<12)continue;
+    if(eventScore<12 && !(profiles||[]).some(profile=>profile.tradeType==='Accumulators'))continue;
     for(const profile of profiles||[]){
       const effectiveProfile={
         ...profile,
