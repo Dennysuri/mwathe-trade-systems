@@ -318,7 +318,7 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
 /** Denny Bots: selected-market contract-fit and entry-shape evaluation. */
 export function evaluateDennyBots(market, profile) {
   const prices=finite(market?.prices);
-  if(!market?.symbol||prices.length<60)return null;
+  if(!market?.symbol||prices.length<60||!market.lastLiveAt||Date.now()-market.lastLiveAt>5000)return null;
   profile=profile.tradeType==='Touch & No Touch'&&!profile.barrier
     ? {...profile,barrier:deriveTouchBarrier(prices)}
     : profile.subTradeType==='Higher/Lower'&&!profile.barrier
