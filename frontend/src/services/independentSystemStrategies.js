@@ -26,8 +26,10 @@ const profileReady = profile => {
   const contract = resolveDerivContractProfile(profile);
   return contract.supported ? { valid:true, contract } : { valid:false, contract };
 };
-const signal = (systemId, market, profile, score, rationale, features) => ({
-  systemId, symbol:market.symbol, marketName:market.name || market.symbol,
+const signal = (systemId, market, profile, score, rationale, features) => {
+  const contract = resolveDerivContractProfile(profile);
+  return {
+  systemId, contractType:contract.contractType, symbol:market.symbol, marketName:market.name || market.symbol,
   tradeType:profile.tradeType, subTradeType:profile.subTradeType || '',
   option:profile.option, predictedDigit:profile.predictedDigit,
   barrier:profile.barrier, barrier2:profile.barrier2,
@@ -35,7 +37,8 @@ const signal = (systemId, market, profile, score, rationale, features) => ({
   entryPoint:Number(market.prices.at(-1)), createdAt:Date.now(),
   setupScore:clampScore(score), scoreMeaning:'relative setup ranking; not win probability',
   rationale, features
-});
+  };
+};
 
 function evaluateDigitEvent(prices, profile, pipSize) {
   const digits=prices.map(v=>lastDigit(v,pipSize)).filter(d=>Number.isInteger(d)&&d>=0&&d<=9);
