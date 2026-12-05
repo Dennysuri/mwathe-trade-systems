@@ -34,45 +34,6 @@ const OPTIONS = {
 }
 const TRADE_TIMEFRAME_RULES = TIMEFRAME_RULES
 const TRADE_TYPES=Object.keys(TIMEFRAME_RULES)
-const lastDigit=value=>{const s=String(value);const decimals=s.includes('.')?s.split('.')[1]:'';return Number((decimals || s).slice(-1))}
-const mean=values=>values.reduce((a,b)=>a+b,0)/(values.length||1)
-const analyseSeries=(prices,config)=>{
-  if(prices.length<80)return null
-  const recent=prices.slice(-100),deltas=recent.slice(1).map((v,i)=>v-recent[i])
-  const up=deltas.filter(v=>v>0).length,down=deltas.filter(v=>v<0).length,flat=deltas.length-up-down
-  const drift=mean(deltas),scale=mean(deltas.map(Math.abs))||1
-  const trend=Math.abs(drift)/scale
-  const digits=recent.map(lastDigit)
-  const freq=Array(10).fill(0);digits.forEach(d=>freq[d]++)
-  const target=Number(config.predictedDigit)
-  let option=config.option,barrier='',score=0,detail=''
-  if(config.tradeType==='Digits'){
-    const counts={Over:0,Under:0,Matches:0,Differs:0,Even:0,Odd:0}
-    digits.forEach(d=>{if(d>target)counts.Over++;if(d<target)counts.Under++;if(d===target)counts.Matches++;if(d!==target)counts.Differs++;if(d%2===0)counts.Even++;else counts.Odd++})
-    const pair= config.subTradeType==='Over/Under'?['Over','Under']:config.subTradeType==='Matches/Differs'?['Matches','Differs']:['Even','Odd']
-    const baseline=name=>config.subTradeType==='Over/Under'?(name==='Over'?(9-target)/10:target/10):config.subTradeType==='Matches/Differs'?(name==='Matches'?0.1:0.9):0.5
-    const candidates=pair.map(name=>({name,p:counts[name]/digits.length,base:baseline(name)}))
-    const chosen=option==='Both'?candidates.sort((x,y)=>(y.p-y.base)-(x.p-x.base))[0]:candidates.find(item=>item.name===option)
-    if(chosen){option=chosen.name;score=Math.round(Math.max(0,Math.min(90,50+(chosen.p-chosen.base)*400)))}
-    barrier=String(target);detail='Observed digit-frequency edge versus the contract baseline; heuristic setup score, not a calibrated win probability.'
-  }else{
-    const direction=drift>=0?'up':'down'
-    if(option==='Both')option=config.tradeType==='Vanillas'?(direction==='up'?'Call':'Put'):config.tradeType==='Touch & No Touch'?(trend>0.35?'Touch':'No Touch'):config.subTradeType==='Higher/Lower'?(direction==='up'?'Higher':'Lower'):direction==='up'?'Rise':'Fall'
-    const aligned=(direction==='up'?up:down)/deltas.length
-    score=Math.round(Math.min(90,50+Math.max(0,aligned-0.5)*100+Math.min(15,trend*30)))
-    if(['Higher/Lower'].includes(config.subTradeType)){option=option==='Rise'?'Higher':option==='Fall'?'Lower':option;const atr=mean(deltas.map(Math.abs));barrier=(direction==='up'?'+':'-')+Math.max(atr*2,Math.abs(prices.at(-1))*0.0001).toFixed(4)}
-    if(config.tradeType==='Multipliers')option=direction==='up'?'Up':'Down'
-    if(config.tradeType==='Turbos')option=direction==='up'?'Up':'Down'
-    if(config.tradeType==='Touch & No Touch'){
-      const atr=mean(deltas.map(Math.abs));barrier=(direction==='up'?'+':'-')+Math.max(atr*3,Math.abs(prices.at(-1))*0.0001).toFixed(4)
-    }
-    detail='Directional tick imbalance and drift; heuristic setup score, not a probability.'
-  }
-  if(config.tradeType==='Digits' && config.subTradeType==='Over/Under')option=option==='Both'?(freq.slice(0,5).reduce((a,b)=>a+b,0)>freq.slice(5).reduce((a,b)=>a+b,0)?'Over':'Under'):option
-  if(config.tradeType==='Digits' && config.subTradeType==='Matches/Differs' && option==='Both')option=freq[target]>1?'Matches':'Differs'
-  if(config.tradeType==='Digits' && config.subTradeType==='Even/Odd' && option==='Both')option=digits.filter(d=>d%2===0).length>=digits.length/2?'Even':'Odd'
-  return {option,barrier,score,spot:prices.at(-1),detail,up,down,flat}
-}
 
 export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setProgress,aiLogs,setAiLogs,finalSignal,setFinalSignal,intervalRef,onSignalGenerated,token,accountId,currency='USD'}){
   const [tradeType,setTradeType]=useState('Digits'),[subTradeType,setSubTradeType]=useState('Over/Under'),[option,setOption]=useState('Over')
@@ -101,7 +62,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
       const moves=recentValues.slice(1).map((value,index)=>value-recentValues[index])
       const upMoves=moves.filter(value=>value>0).length,downMoves=moves.filter(value=>value<0).length
       const marketCondition=moves.length<5?'Insufficient live movement context':upMoves>downMoves*1.25?'Bullish momentum':downMoves>upMoves*1.25?'Bearish momentum':'Mixed / range-bound'
-      const signal={...best.signal,id:`analysis-${best.symbol}-${nowSignal}`,source:'analysis-tool-live',accountId,market:label,entryPoint,entry:entryPoint,marketCondition,createdAt:nowSignal,setupScore:candidate.score,confidence:candidate.score,predictedDigit:config.tradeType==='Digits'?Number(config.predictedDigit):best.signal.predictedDigit,barrier:best.signal.barrier||(config.tradeType==='Digits'?String(config.predictedDigit):''),duration:best.signal.duration,timeframeUnit:best.signal.timeframeUnit,timeframeMode:config.timeframeMode || 'Selected',contractDuration:best.signal.contractTimeframe,expiryEpoch:best.signal.expiryEpoch,researchOnly:true}
+      const signal={...best.signal,id:`analysis-${best.symbol}-${nowSignal}`,source:'analysis-tool-live',accountId,market:label,entryPoint,entry:entryPoint,marketCondition,createdAt:nowSignal,setupScore:candidate.score,predictedDigit:config.tradeType==='Digits'?Number(config.predictedDigit):best.signal.predictedDigit,barrier:best.signal.barrier||(config.tradeType==='Digits'?String(config.predictedDigit):''),duration:best.signal.duration,timeframeUnit:best.signal.timeframeUnit,timeframeMode:config.timeframeMode || 'Selected',contractDuration:best.signal.contractTimeframe,expiryEpoch:best.signal.expiryEpoch,researchOnly:true}
       if(onSignalGenerated)onSignalGenerated(signal)
       lastEmittedSignalRef.current[signalKey]=nowSignal
       if(config.tradeType==='Digits'&&signal.timeframeUnit==='Ticks'&&!paperQuoteInFlightRef.current.has(signalKey)&&getPaperForwardSummary({...signal,currency:config.currency}).pending===0){
@@ -114,7 +75,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
           addLog(`Requesting quote-matched paper sample: ${label}; no purchase.`)
         }catch(error){paperQuoteInFlightRef.current.delete(signalKey);addLog(`Paper quote skipped: ${error.message}`)}
       }
-      addLog(`Thamira candidate published: ${label} | ${candidate.option} | relative score ${candidate.score}/94. Execution remains gated.`)
+      addLog(`Thamira identified a contract-fit opportunity: ${label} | ${candidate.option} | ${best.signal.rationale}`)
     }
   }
   useEffect(()=>{
@@ -226,7 +187,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
         const selectedBest=independentCandidates[0]||null
         const marketCount=freshMarketCount
         if(selectedBest?.qualified){
-          setFinalSignal({researchOnly:true,signalFound:true,market:selectedBest.marketName,tradeType:selectedBest.profile.tradeType,subTradeType:selectedBest.profile.subTradeType,option:selectedBest.signal.option,entryPoint:selectedBest.signal.entryPoint,contractDuration:selectedBest.signal.contractTimeframe,sampleSize:selectedBest.report.sampleSize,marketCount,score:selectedBest.score,detail:`Qualified signal for the selected contract and exact timeframe. Relative setup score only; not a calibrated win probability.`})
+          setFinalSignal({researchOnly:true,signalFound:true,market:selectedBest.marketName,tradeType:selectedBest.profile.tradeType,subTradeType:selectedBest.profile.subTradeType,option:selectedBest.signal.option,entryPoint:selectedBest.signal.entryPoint,contractDuration:selectedBest.signal.contractTimeframe,sampleSize:selectedBest.report.sampleSize,marketCount,detail:selectedBest.signal.rationale||'The selected contract passed its independent market and contract checks.'})
           if(activeRef.current)publishCandidate(selectedBest,config)
         }else{
           setFinalSignal({researchOnly:true,signalFound:false,marketCount,tradeType:config.tradeType,subTradeType:config.subTradeType,contractDuration:`${config.duration} ${config.timeframeUnit}`,detail:'Scan completed, but no qualified signal passed the selected contract, option and timeframe checks. Research candidates are not executable signals.'})
