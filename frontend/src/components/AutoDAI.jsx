@@ -9,6 +9,7 @@ import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { seedMarketHistory, recordMarketTick, getMarketBehaviorProfile, isMarketFresh, resetMarketBehaviorProfiles } from '../services/marketBehaviorIntelligence'
 import { assessCandidateConfidence, rankValidatedCandidates } from '../services/candidateDecisionIntelligence'
+import { evaluateAutoDAI } from '../services/independentSystemStrategies.js'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -301,6 +302,24 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     try {
       const config = configRef.current
       const now = Date.now()
+      const opportunityMarkets=MARKET_SYMBOLS.map(symbol=>({
+        symbol,name:MARKET_LABEL_BY_SYMBOL[symbol]||symbol,
+        prices:tickHistoryRef.current[symbol]||[],
+        lastLiveAt:lastLiveTickAtRef.current[symbol]||0,
+        liveTicks:(tickHistoryRef.current[symbol]||[]).length
+      }))
+      const optionsForProfile=config.option==='Both'
+        ? (config.subTradeType==='Over/Under'?['Over','Under']
+          :config.subTradeType==='Matches/Differs'?['Matches','Differs']
+          :config.subTradeType==='Even/Odd'?['Even','Odd']
+          :config.subTradeType==='Rise/Fall'?['Rise','Fall']
+          :config.subTradeType==='Higher/Lower'?['Higher','Lower']
+          :config.subTradeType==='Touch/No Touch'?['Touch','No Touch']
+          :config.subTradeType==='Multipliers'||config.subTradeType==='Turbos'?['Up','Down']
+          :config.subTradeType==='Call/Put'?['Call','Put']:[]) : [config.option]
+      const independentProfiles=optionsForProfile.map(option=>({...config,option,duration:Number(config.durationValue||config.duration||1),timeframeUnit:config.timeframeUnit||'Auto'}))
+      const independentCandidates=evaluateAutoDAI(opportunityMarkets,independentProfiles,{minObservations:80})
+      const independentByKey=new Map(independentCandidates.map(item=>[`${item.symbol}|${item.option}`,item]))
       const candidates = (await Promise.all(MARKET_SYMBOLS
         .filter(symbol => (contractUnavailableUntilRef.current[symbol] || 0) <= now
           && historySeededRef.current.has(symbol) && isMarketFresh(symbol, now))
@@ -314,6 +333,8 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
           })
           const candidate = report.candidate || report.watchCandidate
           if (!candidate) return null
+          const independentDecision=independentByKey.get(`${symbol}|${candidate.option}`)
+          if(!independentDecision)return null
           const selectedSignal = {
             symbol, tradeType: config.tradeType, subTradeType: config.subTradeType,
             option: config.option === 'Both' ? candidate.option : config.option,
@@ -333,7 +354,8 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
             score: candidate.score, edge: Number(candidate.evidence?.conservativeEdge ?? 0),
             marketProfile, thamira, signal: selectedSignal, report,
             option: candidate.option, qualified: Boolean(report.candidate),
-            researchedAt: now, sourceTickAt: lastLiveTickAtRef.current[symbol]
+            researchedAt: now, sourceTickAt: lastLiveTickAtRef.current[symbol],
+            independentDecision
           }
         }))).filter(Boolean)
 
