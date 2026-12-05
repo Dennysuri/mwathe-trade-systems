@@ -216,8 +216,11 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
     const eventScore=Math.min(40,Math.abs(shock-1)*22)+Math.min(30,shift*12)+Math.min(20,f.efficiency*20);
     if(eventScore<12)continue;
     for(const profile of profiles||[]){
-      const effectiveProfile=profile.tradeType==='Touch & No Touch'&&!profile.barrier
-        ? {...profile,barrier:deriveTouchBarrier(prices)} : profile;
+      const effectiveProfile={
+        ...profile,
+        learning:profile.learningBySymbol?.[market.symbol]||profile.learning||null,
+        ...(profile.tradeType==='Touch & No Touch'&&!profile.barrier?{barrier:deriveTouchBarrier(prices)}:{})
+      };
       const gate=profileReady(effectiveProfile);if(!gate.valid)continue;
       let evidence,score;
       if(effectiveProfile.tradeType==='Touch & No Touch'){
