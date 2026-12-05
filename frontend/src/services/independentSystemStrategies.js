@@ -130,6 +130,14 @@ function deriveTouchBarrier(prices) {
   return `${direction>0?'+':'-'}${distance.toFixed(8)}`;
 }
 
+function deriveDirectionalBarrier(prices,option) {
+  const recent=prices.slice(-21),moves=recent.slice(1).map((v,i)=>v-recent[i]);
+  const distance=avg(moves.map(Math.abs))*2;
+  if(!Number.isFinite(distance)||distance<=0)return null;
+  const direction=option==='Higher'?1:-1;
+  return `${direction>0?'+':'-'}${distance.toFixed(8)}`;
+}
+
 function wilsonLowerBound(successes,total,z=1.96) {
   if(!total)return null;
   const p=successes/total,z2=z*z,den=1+z2/total;
@@ -169,7 +177,9 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
     if (!market.symbol || prices.length<minObservations || !market.lastLiveAt || Date.now()-market.lastLiveAt>5000) continue;
     for (const inputProfile of profiles || []) {
       const profile=inputProfile.tradeType==='Touch & No Touch'&&!inputProfile.barrier
-        ? {...inputProfile,barrier:deriveTouchBarrier(prices)} : inputProfile;
+        ? {...inputProfile,barrier:deriveTouchBarrier(prices)}
+        : inputProfile.subTradeType==='Higher/Lower'&&!inputProfile.barrier
+          ? {...inputProfile,barrier:deriveDirectionalBarrier(prices,inputProfile.option)} : inputProfile;
       const gate=profileReady(profile); if(!gate.valid) continue;
       let evidence;
       if(profile.tradeType==='Digits') evidence=evaluateDigitEvent(prices,profile,market.pipSize);
@@ -209,7 +219,9 @@ export function evaluateAutomatedBot(market, profile) {
   const prices=finite(market?.prices);
   if(!market?.symbol||prices.length<120) return null;
   profile=profile.tradeType==='Touch & No Touch'&&!profile.barrier
-    ? {...profile,barrier:deriveTouchBarrier(prices)} : profile;
+    ? {...profile,barrier:deriveTouchBarrier(prices)}
+    : profile.subTradeType==='Higher/Lower'&&!profile.barrier
+      ? {...profile,barrier:deriveDirectionalBarrier(prices,profile.option)} : profile;
   const gate=profileReady(profile); if(!gate.valid) return null;
   if(profile.tradeType==='Multipliers'){
     const e=multiplierStats(prices,profile.option);if(!e)return null;
@@ -265,7 +277,8 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
       const effectiveProfile={
         ...profile,
         learning:profile.learningBySymbol?.[market.symbol]||profile.learning||null,
-        ...(profile.tradeType==='Touch & No Touch'&&!profile.barrier?{barrier:deriveTouchBarrier(prices)}:{})
+        ...(profile.tradeType==='Touch & No Touch'&&!profile.barrier?{barrier:deriveTouchBarrier(prices)}:{}),
+        ...(profile.subTradeType==='Higher/Lower'&&!profile.barrier?{barrier:deriveDirectionalBarrier(prices,profile.option)}:{})
       };
       const gate=profileReady(effectiveProfile);if(!gate.valid)continue;
       let evidence,score;
