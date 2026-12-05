@@ -58,6 +58,12 @@ test('contract registry requires exact contract-specific parameters',()=>{
   assert.equal(resolveDerivContractProfile({tradeType:'Digits',subTradeType:'Matches/Differs',option:'Differs',predictedDigit:7}).contractType,'DIGITDIFF');
 });
 
+test('barrier touch contracts are not faked as directional Rise/Fall signals',()=>{
+  const touch={tradeType:'Touch & No Touch',subTradeType:'Touch/No Touch',option:'Touch',barrier:'+0.5',duration:10,timeframeUnit:'Ticks'};
+  assert.equal(resolveDerivContractProfile(touch).contractType,'ONETOUCH');
+  assert.equal(evaluateDennyBots(market(),touch),null);
+});
+
 test('engines do not emit a trade for a profile that is not mapped to a Deriv contract',()=>{
   const unsupported={...profile,tradeType:'Imaginary',subTradeType:'Unknown',option:'Buy'};
   assert.deepEqual(evaluateAnalysisTool([market()],[unsupported]),[]);
