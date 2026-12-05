@@ -141,7 +141,7 @@ function vanillaExpiryStats(prices,profile,tickTimes=[]) {
   const remainingMs=expiryEpoch*1000-Date.now();
   if(remainingMs<=0)return null;
   const horizonTicks=Math.ceil(remainingMs/tickIntervalMs);
-  if(!Number.isInteger(horizonTicks)||horizonTicks<1||horizonTicks>120)return null;
+  if(!Number.isInteger(horizonTicks)||horizonTicks<1||horizonTicks>400)return null;
   const direction=optionDirection(profile.option);
   if(!direction)return null;
   const startAt=Math.max(0,prices.length-500),outcomes=[];
