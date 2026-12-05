@@ -43,7 +43,8 @@ export function resolveDerivContractProfile(profile = {}) {
   const definition = CONTRACT_PROFILE_REGISTRY[key];
   if (!definition) return { supported: false, reason: 'UNMAPPED_CONTRACT_PROFILE', key };
   const missing = [];
-  if (definition.barrierRequired && (profile.barrier === undefined || profile.barrier === null || profile.barrier === '')) missing.push('barrier');
+  const effectiveBarrier = profile.barrier ?? profile.predictedDigit;
+  if (definition.barrierRequired && (effectiveBarrier === undefined || effectiveBarrier === null || effectiveBarrier === '')) missing.push('barrier');
   if (definition.twoBarriersRequired && (!profile.barrier || !profile.barrier2)) missing.push('barrier and barrier2');
   if (definition.multiplierRequired && !(Number(profile.multiplier) > 0)) missing.push('multiplier');
   if (definition.growthRateRequired && !(Number(profile.growthRate) > 0)) missing.push('growthRate');
@@ -52,6 +53,7 @@ export function resolveDerivContractProfile(profile = {}) {
   return {
     supported: true, key, contractType: definition.contractType,
     ...(definition.contractOption ? { contractOption: definition.contractOption } : {}),
+    ...(definition.barrierRequired ? { barrier: String(effectiveBarrier) } : {}),
     requiredTerms: Object.keys(definition).filter(name => name.endsWith('Required') && definition[name])
   };
 }
