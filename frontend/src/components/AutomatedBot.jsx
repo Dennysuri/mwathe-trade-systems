@@ -417,7 +417,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
     setResearchMarketCount(freshMarkets.length)
     for(const market of freshMarkets){
       for(const selectedOption of selectedOptions){
-        const profile={...selectedConfig,option:selectedOption}
+        const profile={...selectedConfig,option:selectedOption,symbol:market.symbol}
         const learning=summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.AUTOMATED_BOT,accountId,profile})
         const decision=evaluateAutomatedBot(market,{...profile,learning})
         if(!decision)continue
