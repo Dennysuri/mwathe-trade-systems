@@ -222,17 +222,6 @@ export function evaluateAutomatedBot(market, profile) {
     return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,'Turbo-specific short-horizon impulse and medium-horizon confirmation model.',e);
   }
   if(profile.tradeType==='Vanillas')return null;
-  if(profile.tradeType==='Multipliers'){
-    const e=multiplierStats(prices,profile.option);if(!e)return null;
-    const score=25+e.alignedShare*35+Math.min(20,e.rewardRisk*5)+Math.max(0,20-Math.abs(e.volatilityRatio-1)*20);
-    return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Denny Bots multiplier model weighs selected-market direction, adverse excursion and volatility risk.',e);
-  }
-  if(profile.tradeType==='Turbos'){
-    const e=turboImpulseStats(prices,profile.option);if(!e)return null;
-    const score=20+e.fastAligned*30+e.mediumAligned*25+Math.max(0,e.acceleration*100)+Math.max(0,10-Math.abs(e.volatilityRatio-1)*10);
-    return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Denny Bots turbo model evaluates impulse strength and reversal risk on the selected market.',e);
-  }
-  if(profile.tradeType==='Vanillas')return null;
   if(profile.tradeType==='Touch & No Touch'){
     const e=touchPathStats(prices,profile);if(!e)return null;
     const score=25+Math.min(55,e.wilsonLower*70)+Math.min(15,e.observations/20);
@@ -317,6 +306,17 @@ export function evaluateDennyBots(market, profile) {
   profile=profile.tradeType==='Touch & No Touch'&&!profile.barrier
     ? {...profile,barrier:deriveTouchBarrier(prices)} : profile;
   const gate=profileReady(profile);if(!gate.valid)return null;
+  if(profile.tradeType==='Multipliers'){
+    const e=multiplierStats(prices,profile.option);if(!e)return null;
+    const score=25+e.alignedShare*35+Math.min(20,e.rewardRisk*5)+Math.max(0,20-Math.abs(e.volatilityRatio-1)*20);
+    return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Denny Bots multiplier model weighs selected-market direction, adverse excursion and volatility risk.',e);
+  }
+  if(profile.tradeType==='Turbos'){
+    const e=turboImpulseStats(prices,profile.option);if(!e)return null;
+    const score=20+e.fastAligned*30+e.mediumAligned*25+Math.max(0,e.acceleration*100)+Math.max(0,10-Math.abs(e.volatilityRatio-1)*10);
+    return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Denny Bots turbo model evaluates impulse strength and reversal risk on the selected market.',e);
+  }
+  if(profile.tradeType==='Vanillas')return null;
   if(profile.tradeType==='Touch & No Touch'){
     const e=touchPathStats(prices,profile);if(!e)return null;
     const score=30+Math.min(50,e.wilsonLower*60)+Math.min(15,e.observations/20);
