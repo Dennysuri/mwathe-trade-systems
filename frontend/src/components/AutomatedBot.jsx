@@ -422,7 +422,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
     setResearchMarketCount(freshMarkets.length)
     for(const market of freshMarkets){
       for(const selectedOption of selectedOptions){
-        const profile={...selectedConfig,option:selectedOption,symbol:market.symbol}
+        const recentPrices=(market.prices||[]).slice(-21),recentMoves=recentPrices.slice(1).map((value,index)=>Math.abs(value-recentPrices[index]))
+        const meanMove=recentMoves.reduce((sum,value)=>sum+value,0)/Math.max(1,recentMoves.length)
+        const barrier=selectedConfig.tradeType==='Touch & No Touch'?(recentPrices.at(-1)>=recentPrices[0]?'+':'-')+(meanMove*3).toFixed(8):selectedConfig.subTradeType==='Higher/Lower'?(selectedOption==='Higher'?'+':'-')+(meanMove*2).toFixed(8):undefined
+        const profile={...selectedConfig,option:selectedOption,symbol:market.symbol,barrier}
         const learning=summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.AUTOMATED_BOT,accountId,profile})
         const decision=evaluateAutomatedBot(market,{...profile,learning})
         if(!decision)continue
