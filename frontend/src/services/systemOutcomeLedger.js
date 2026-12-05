@@ -92,3 +92,12 @@ export function summarizeSystemOutcomes({ systemId, accountId, profile } = {}) {
     return null;
   }
 }
+
+/** Claim a broker contract's final settlement once per running session. */
+export function claimContractSettlement(settledIds, contractId) {
+  if (!(settledIds instanceof Set) || contractId === null || contractId === undefined || String(contractId)==='') return false;
+  const id=String(contractId);
+  if(settledIds.has(id))return false;
+  settledIds.add(id);
+  return true;
+}
