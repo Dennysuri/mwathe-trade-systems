@@ -7,7 +7,7 @@ import { recordContractOutcome, getContractPerformance } from '../services/contr
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { evaluateDennyBots } from '../services/independentSystemStrategies.js'
-import { recordSystemOutcome } from '../services/systemOutcomeLedger.js'
+import { recordSystemOutcome, summarizeSystemOutcomes } from '../services/systemOutcomeLedger.js'
 import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
@@ -351,10 +351,9 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           const dennyDecisions=candidateOptions.map(candidateOption=>{
             const needsBarrier=tradeType==='Touch & No Touch'||(tradeType==='Ups & Downs'&&subTradeType==='Higher/Lower')
             const barrier=tradeType==='Digits'?String(predictedDigit):tradeType==='Touch & No Touch'?dennyTouchBarrier:needsBarrier?(candidateOption==='Lower'?'-':'+')+dennyBarrierStep.toFixed(4):undefined
-            return evaluateDennyBots(dennyMarket,{
-              tradeType,subTradeType,option:candidateOption,predictedDigit:Number(predictedDigit),
-              barrier,duration:Number(durationValue),timeframeUnit
-            })
+            const profile={tradeType,subTradeType,option:candidateOption,predictedDigit:Number(predictedDigit),barrier,duration:Number(durationValue),timeframeUnit}
+            const learning=summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.DENNY_BOTS,accountId,profile:{...profile,symbol}})
+            return evaluateDennyBots(dennyMarket,{...profile,learning})
           }).filter(Boolean).sort((a,b)=>b.setupScore-a.setupScore)
           const dennyDecision=dennyDecisions[0]
           if(!dennyDecision){
