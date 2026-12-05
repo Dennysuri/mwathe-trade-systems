@@ -203,11 +203,14 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
         })
         const selectedOptions=config.option==='Both'
           ? (OPTIONS[config.subTradeType]||[]).filter(value=>value!=='Both') : [config.option]
-        const independentProfiles=selectedOptions.map(selectedOption=>({
-          tradeType:config.tradeType,subTradeType:config.subTradeType,option:selectedOption,
-          predictedDigit:Number(config.predictedDigit),barrier:config.barrier,
-          duration:Number(config.duration),timeframeUnit:config.timeframeUnit
-        }))
+        const independentProfiles=selectedOptions.map(selectedOption=>{
+          const profile={tradeType:config.tradeType,subTradeType:config.subTradeType,option:selectedOption,
+            predictedDigit:Number(config.predictedDigit),barrier:config.barrier,
+            duration:Number(config.duration),timeframeUnit:config.timeframeUnit};
+          const learningBySymbol=Object.fromEntries(MARKET_SYMBOLS.map(symbol=>[symbol,
+            getPaperForwardSummary({...profile,symbol,currency:config.currency,accountId})]));
+          return {...profile,learningBySymbol};
+        })
         const rawIndependentCandidates=evaluateAnalysisTool(marketSnapshots,independentProfiles,{minObservations:80})
         const freshMarketCount=marketSnapshots.filter(m=>m.lastLiveAt&&now-m.lastLiveAt>=0&&now-m.lastLiveAt<=5000&&m.liveTicks>=1).length
         const independentCandidates=rawIndependentCandidates.map(decision=>({
