@@ -45,7 +45,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const [targetProfit, setTargetProfit] = useState('50.00')
   const [stopLoss, setStopLoss] = useState('20.00')
   const [martingaleFactor, setMartingaleFactor] = useState('1.5')
-  const [minConfidence, setMinConfidence] = useState('70')
   
   const [isRunning, setIsRunning] = useState(false)
   const [wsConnected, setWsConnected] = useState(false)
@@ -58,7 +57,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const [losses, setLosses] = useState(0)
   const [currentStake, setCurrentStake] = useState(1.00)
   const [consecutiveLosses, setConsecutiveLosses] = useState(0)
-  const [confidenceScore, setConfidenceScore] = useState(0)
   
   const logRef = useRef(null)
   const shouldAutoScrollRef = useRef(true)
@@ -302,7 +300,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         let independentOption = option, selectedIndependentSignal = null
         if (!connectedMode) {
           addLog('🔬 Evaluating the selected market with Denny Bots strategy...')
-          let analysis = { confidence: 0, signal: null, reasons: [] }
           const symbol=SYMBOL_MAP[selectedMarket]
           const candidateOptions=option==='Both'
             ? (subTradeType==='Over/Under'?['Over','Under']
@@ -333,26 +330,15 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           }
           selectedIndependentSignal=dennyDecision
           independentOption=dennyDecision.option
-          analysis.confidence=dennyDecision.setupScore
-          analysis.reasons=[dennyDecision.rationale]
-          setConfidenceScore(analysis.confidence)
-          addLog(`📊 Denny setup score: ${analysis.confidence}/100 | ${dennyDecision.rationale}`)
-
-          const minConf = Math.max(parseFloat(minConfidence) || 70, (consecutiveLossesRef.current >= 1 || sessionPLRef.current < -0.005) ? (tradeType === 'Digits' ? 82 : 80) : 0)
-          if (analysis.confidence < minConf) {
-            addLog(`⏸️ Setup score ${analysis.confidence} below threshold ${minConf}. No trade.`)
-            await new Promise(r=>setTimeout(r,1500))
-            continue
-          }
-
-          addLog('Setup threshold met. Checking contract availability...')
+          addLog(`Denny selected a contract-fit setup: ${dennyDecision.rationale}`)
+          addLog('Checking exact Deriv contract availability...')
         } else {
           addLog('Waiting for a fresh Analysis Tool signal...', true)
         }
         let proposalReq
         let executionSignal = null
         if (connectedMode) {
-          const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id) && ((consecutiveLossesRef.current < 1 && sessionPLRef.current >= -0.005) || Number(item.setupScore || item.confidence || 0) >= 82))
+          const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id))
           if (!signal) { await new Promise(r => setTimeout(r, 1000)); continue }
           consumedSignalsRef.current.add(signal.id)
           executionSignal = signal
@@ -467,10 +453,10 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
     setIsRunning(true)
     sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0; consecutiveLossesRef.current = 0
     currentStakeRef.current = parseFloat(stake)
-    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(parseFloat(stake)); setConfidenceScore(0); shouldAutoScrollRef.current=true
+    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(parseFloat(stake)); shouldAutoScrollRef.current=true
     addLog('🚀 DENNY BOT STARTED')
     addLog(`Market: ${selectedMarket} | Stake: $${stake} | Martingale: ${martingaleFactor}x`)
-    addLog(`Target: $${targetProfit} | Stop: $${stopLoss} | Min Conf: ${minConfidence}%`)
+    addLog(`Target: ${targetProfit} | Stop: ${stopLoss}`)
     runTradeCycle()
   }
 
@@ -480,7 +466,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
     sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0; consecutiveLossesRef.current = 0
     const base = parseFloat(stake) || 1
     currentStakeRef.current = base
-    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(base); setConfidenceScore(0)
+    setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(base);
     setLogs([])
     try { localStorage.removeItem('mwathe:denny-bots-logs:v1') } catch {}
     shouldAutoScrollRef.current=true
@@ -523,7 +509,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         {tradeType === 'Digits' && subTradeType === 'Over/Under' && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold">Digit (0-9)</label><input type="number" min="0" max="9" value={predictedDigit} onChange={e => setPredictedDigit(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>}
         </>}
         <div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Stake</label><input type="number" step="0.01" value={stake} onChange={e => setStake(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Martingale</label><input type="number" step="0.1" value={martingaleFactor} onChange={e => setMartingaleFactor(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div></div>
-        {!connectedMode && (<div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Min Confidence %</label><input type="number" min="50" max="95" value={minConfidence} onChange={e => setMinConfidence(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Current Setup Score</label><div className={`w-full border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 font-bold ${confidenceScore >= 70 ? 'text-green-400' : confidenceScore >= 50 ? 'text-orange-400' : 'text-red-400'}`}>{confidenceScore.toFixed(0)}%</div></div></div>)}
         <div className="grid grid-cols-2 gap-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Target</label><input type="number" step="0.01" value={targetProfit} onChange={e => setTargetProfit(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Stop Loss</label><input type="number" step="0.01" value={stopLoss} onChange={e => setStopLoss(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div></div>
       </div>
       <div className="bg-gray-900 rounded-lg p-2 border border-green-500/30 mb-2 flex-shrink-0"><h3 className="text-white font-bold text-xs mb-1 flex items-center gap-1"><TrendingUp size={12} className="text-green-500" /> Performance</h3><div className="grid grid-cols-4 gap-1 text-center"><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">P/L</p><p className={`font-bold text-xs ${currentPL >= 0 ? 'text-green-500' : 'text-red-500'}`}>{currentPL >= 0 ? '+' : ''}{currentPL.toFixed(2)}</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Win Rate</p><p className="text-sky-400 font-bold text-xs">{winRate}%</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Trades</p><p className="text-white font-bold text-xs">{totalTrades}</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Next</p><p className="text-orange-400 font-bold text-xs">{currentStake.toFixed(2)}</p></div></div></div>
