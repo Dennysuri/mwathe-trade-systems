@@ -402,7 +402,7 @@ export function evaluateDennyBots(market, profile) {
     return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Denny Bots vanilla expiry model uses selected-market tick cadence and terminal-direction windows.',e);
   }
   if(profile.tradeType==='Touch & No Touch'){
-    const e=touchPathStats(prices,profile);if(!e)return null;
+    const e=touchPathStats(prices,profile,market.tickTimes);if(!e)return null;
     const score=30+Math.min(50,e.wilsonLower*60)+Math.min(15,e.observations/20);
     return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,
       'Denny Bots selected-market first-passage model evaluates the signed barrier over the chosen tick horizon.',e);
