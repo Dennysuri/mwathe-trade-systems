@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { Brain, Activity, Zap, Play, Square, Cpu, CheckCircle2 } from 'lucide-react'
 import { MARKET_SYMBOLS, VOLATILITY_MARKETS, buildProposal } from '../services/tradingCore'
 import { rankLiveStrategyUniverse, findSelectedStrategyOpportunity } from '../services/strategyUniverse'
+import { evaluateAnalysisTool } from '../services/independentSystemStrategies.js'
 import { beginPaperTrial, advancePaperTrials, getPaperForwardSummary } from '../services/paperForwardCalibration'
 import { createMarketWindow, seedMarketWindow, appendLiveTick, isLiveReady } from '../services/liveMarketWindow'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
@@ -191,7 +192,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
       if(scanInFlightRef.current)return
       scanInFlightRef.current=true
       try{
-        const ranked=await rankLiveStrategyUniverse(MARKET_SYMBOLS.map(symbol=>{
+        const marketSnapshots=MARKET_SYMBOLS.map(symbol=>{
           const window=windowsRef.current[symbol]
           return {
             symbol, name:VOLATILITY_MARKETS.find(([,marketSymbol])=>marketSymbol===symbol)?.[0]||symbol,
@@ -200,8 +201,24 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
             lastLiveAt:window?.lastLiveAt||0,
             liveTicks:window?.liveTicks||0
           }
-        }),config,{now,maxAgeMs:5000,minLiveTicks:1})
-        const selectedBest=findSelectedStrategyOpportunity(ranked,config)
+        })
+        const selectedOptions=config.option==='Both'
+          ? (OPTIONS[config.subTradeType]||[]).filter(value=>value!=='Both') : [config.option]
+        const independentProfiles=selectedOptions.map(selectedOption=>({
+          tradeType:config.tradeType,subTradeType:config.subTradeType,option:selectedOption,
+          predictedDigit:Number(config.predictedDigit),barrier:config.barrier,
+          duration:Number(config.duration),timeframeUnit:config.timeframeUnit
+        }))
+        const independentCandidates=evaluateAnalysisTool(marketSnapshots,independentProfiles,{minObservations:80})
+        const ranked=await rankLiveStrategyUniverse(marketSnapshots,config,{now,maxAgeMs:5000,minLiveTicks:1})
+        const rankedSelected=findSelectedStrategyOpportunity(ranked,config)
+        const independentLeader=independentCandidates[0]
+        const independentGate=Boolean(rankedSelected && independentLeader
+          && rankedSelected.symbol===independentLeader.symbol
+          && rankedSelected.signal.option===independentLeader.option
+          && rankedSelected.profile.tradeType===independentLeader.tradeType
+          && rankedSelected.profile.subTradeType===independentLeader.subTradeType)
+        const selectedBest=independentGate ? rankedSelected : null
         const marketCount=new Set(ranked.map(item=>item.symbol)).size
         if(selectedBest?.qualified){
           setFinalSignal({researchOnly:true,signalFound:true,market:selectedBest.marketName,tradeType:selectedBest.profile.tradeType,subTradeType:selectedBest.profile.subTradeType,option:selectedBest.signal.option,entryPoint:selectedBest.signal.entryPoint,contractDuration:selectedBest.signal.contractTimeframe,sampleSize:selectedBest.report.sampleSize,marketCount,score:selectedBest.score,detail:`Qualified signal for the selected contract and exact timeframe. Relative setup score only; not a calibrated win probability.`})
