@@ -77,17 +77,59 @@ function accumulatorStats(prices) {
   return {volatility,baselineVolatility,meanAbs,breachCount,stability:1-Math.min(1,Math.abs(volatility-baselineVolatility)/Math.max(baselineVolatility,Number.EPSILON))};
 }
 
+function deriveTouchBarrier(prices) {
+  const recent=prices.slice(-21),moves=recent.slice(1).map((v,i)=>v-recent[i]);
+  const distance=avg(moves.map(Math.abs))*3;
+  if(!Number.isFinite(distance)||distance<=0)return null;
+  const direction=recent.at(-1)>=recent[0]?1:-1;
+  return `${direction>0?'+':'-'}${distance.toFixed(8)}`;
+}
+
+function wilsonLowerBound(successes,total,z=1.96) {
+  if(!total)return null;
+  const p=successes/total,z2=z*z,den=1+z2/total;
+  return Math.max(0,(p+z2/(2*total)-z*Math.sqrt(p*(1-p)/total+z2/(4*total*total)))/den);
+}
+
+/** First-passage barrier model. Tick durations only: seconds/minutes need timestamped tick-rate evidence. */
+function touchPathStats(prices,profile) {
+  const horizon=Number(profile.duration),barrier=Number(profile.barrier);
+  if(profile.timeframeUnit!=='Ticks'||!Number.isInteger(horizon)||horizon<1||horizon>100
+    ||!Number.isFinite(barrier)||barrier===0)return null;
+  const direction=barrier>0?1:-1,distance=Math.abs(barrier),hits=[];
+  const startAt=Math.max(0,prices.length-500);
+  for(let i=startAt;i+horizon<prices.length;i++){
+    const start=prices[i],path=prices.slice(i+1,i+horizon+1);
+    if(path.length!==horizon)continue;
+    const touched=direction>0?Math.max(...path)-start>=distance:start-Math.min(...path)>=distance;
+    hits.push(touched);
+  }
+  if(hits.length<50)return null;
+  const hitCount=hits.filter(Boolean).length;
+  const successCount=profile.option==='Touch'?hitCount:hits.length-hitCount;
+  const rate=successCount/hits.length;
+  return {
+    horizonTicks:horizon,barrierDistance:distance,barrierDirection:direction>0?'up':'down',
+    observations:hits.length,hitRate:hitCount/hits.length,successRate:rate,
+    wilsonLower: wilsonLowerBound(successCount,hits.length),
+    successCount
+  };
+}
+
 /** Analysis Tool: breadth-first cross-market opportunity comparison. */
 export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } = {}) {
   const output=[];
   for (const market of markets || []) {
     const prices=finite(market.prices);
     if (!market.symbol || prices.length<minObservations || !market.lastLiveAt || Date.now()-market.lastLiveAt>5000) continue;
-    for (const profile of profiles || []) {
+    for (const inputProfile of profiles || []) {
+      const profile=inputProfile.tradeType==='Touch & No Touch'&&!inputProfile.barrier
+        ? {...inputProfile,barrier:deriveTouchBarrier(prices)} : inputProfile;
       const gate=profileReady(profile); if(!gate.valid) continue;
       let evidence;
       if(profile.tradeType==='Digits') evidence=evaluateDigitEvent(prices,profile,market.pipSize);
       else if(profile.tradeType==='Accumulators') evidence=accumulatorStats(prices);
+      else if(profile.tradeType==='Touch & No Touch') evidence=touchPathStats(prices,profile);
       else {
         const f=directionalFeatures(prices),dir=optionDirection(profile.option);
         if(!dir) continue;
@@ -99,10 +141,12 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
         ? 35+Math.min(30,evidence.drift*300)+Math.min(20,evidence.edge*200)
         : profile.tradeType==='Accumulators'
           ? 35+evidence.stability*30+Math.max(0,20-evidence.breachCount*4)+Math.max(0,10-evidence.meanAbs*1000)
-          : 25+Math.max(0,evidence.aligned)*25+Math.max(0,evidence.trend)*20+
-            Math.min(20,evidence.efficiency*25)+Math.min(10,Math.abs(evidence.rangeExpansion-1)*10);
+          : profile.tradeType==='Touch & No Touch'
+            ? 25+Math.min(55,evidence.wilsonLower*70)+Math.min(15,evidence.observations/20)
+            : 25+Math.max(0,evidence.aligned)*25+Math.max(0,evidence.trend)*20+
+              Math.min(20,evidence.efficiency*25)+Math.min(10,Math.abs(evidence.rangeExpansion-1)*10);
       output.push(signal(TRADING_SYSTEMS.ANALYSIS_TOOL,market,profile,raw,
-        'Cross-market breadth comparison; selects the strongest profile after contract eligibility checks.',evidence));
+        'Analysis Tool cross-market comparison using a contract-specific first-passage model where applicable.',evidence));
     }
   }
   return output.sort((a,b)=>b.setupScore-a.setupScore);
@@ -112,7 +156,15 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
 export function evaluateAutomatedBot(market, profile) {
   const prices=finite(market?.prices);
   if(!market?.symbol||prices.length<120) return null;
+  profile=profile.tradeType==='Touch & No Touch'&&!profile.barrier
+    ? {...profile,barrier:deriveTouchBarrier(prices)} : profile;
   const gate=profileReady(profile); if(!gate.valid) return null;
+  if(profile.tradeType==='Touch & No Touch'){
+    const e=touchPathStats(prices,profile);if(!e)return null;
+    const score=25+Math.min(55,e.wilsonLower*70)+Math.min(15,e.observations/20);
+    return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,
+      'Automated Bot first-passage model evaluates whether the signed barrier is reached within the selected tick horizon.',e);
+  }
   if(profile.tradeType==='Accumulators'){
     const e=accumulatorStats(prices);
     const score=30+e.stability*35+Math.max(0,20-e.breachCount*4)+Math.max(0,15-e.meanAbs*1000);
@@ -147,9 +199,14 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
     const eventScore=Math.min(40,Math.abs(shock-1)*22)+Math.min(30,shift*12)+Math.min(20,f.efficiency*20);
     if(eventScore<12)continue;
     for(const profile of profiles||[]){
-      const gate=profileReady(profile);if(!gate.valid)continue;
+      const effectiveProfile=profile.tradeType==='Touch & No Touch'&&!profile.barrier
+        ? {...profile,barrier:deriveTouchBarrier(prices)} : profile;
+      const gate=profileReady(effectiveProfile);if(!gate.valid)continue;
       let evidence,score;
-      if(profile.tradeType==='Accumulators'){
+      if(effectiveProfile.tradeType==='Touch & No Touch'){
+        evidence=touchPathStats(prices,effectiveProfile);if(!evidence)continue;
+        score=eventScore+Math.min(45,evidence.wilsonLower*55)+Math.min(15,evidence.observations/20);
+      }else if(profile.tradeType==='Accumulators'){
         evidence=accumulatorStats(prices);
         score=25+evidence.stability*30+Math.max(0,20-evidence.breachCount*5)+Math.max(0,15-evidence.meanAbs*1000);
       }else if(profile.tradeType==='Digits'){
@@ -161,7 +218,7 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
         evidence={...f,shock,shift,regimeDirection,aligned:regimeDirection*dir};
         score=eventScore+Math.max(0,evidence.aligned)*15;
       }
-      candidates.push(signal(TRADING_SYSTEMS.AUTOD_AI,market,profile,score,
+      candidates.push(signal(TRADING_SYSTEMS.AUTOD_AI,market,effectiveProfile,score,
         'Opportunity-first regime-shift detector; market identity is attached only after the event is detected.',evidence));
     }
   }
@@ -172,7 +229,15 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
 export function evaluateDennyBots(market, profile) {
   const prices=finite(market?.prices);
   if(!market?.symbol||prices.length<60)return null;
+  profile=profile.tradeType==='Touch & No Touch'&&!profile.barrier
+    ? {...profile,barrier:deriveTouchBarrier(prices)} : profile;
   const gate=profileReady(profile);if(!gate.valid)return null;
+  if(profile.tradeType==='Touch & No Touch'){
+    const e=touchPathStats(prices,profile);if(!e)return null;
+    const score=30+Math.min(50,e.wilsonLower*60)+Math.min(15,e.observations/20);
+    return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,
+      'Denny Bots selected-market first-passage model evaluates the signed barrier over the chosen tick horizon.',e);
+  }
   if(profile.tradeType==='Accumulators'){
     const e=accumulatorStats(prices);
     const score=35+e.stability*30+Math.max(0,20-e.breachCount*4)+Math.max(0,15-e.meanAbs*1000);
