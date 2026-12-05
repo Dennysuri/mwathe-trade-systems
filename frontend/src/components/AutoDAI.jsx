@@ -404,7 +404,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     const selectedOption = config.option === 'Both' ? best.option : config.option
     const target = config.tradeType === 'Digits' ? (config.subTradeType === 'Over/Under' ? Math.max(1, Math.min(8, Number(config.predictedDigit) || 5)) : Math.max(0, Math.min(9, Number(config.predictedDigit) || 0))) : Number(config.predictedDigit)
     const opportunityLabel = `${config.tradeType} / ${config.subTradeType || 'default'} / ${selectedOption}`
-    addLog(`Opportunity selected: ${opportunityLabel} | ${marketLabel} (${symbol}) | independent setup rank ${best.score}/100 (not a win probability).`)
+    addLog(`Opportunity selected: ${opportunityLabel} | ${marketLabel} (${symbol}) | ${best.signal.rationale}`)
     const isDown = ['Fall','Lower','Down','Put','No Touch','Under','Odd','Differs'].includes(selectedOption)
     if (config.tradeType !== 'Digits' && config.tradeType !== 'Accumulators' && config.tradeType !== 'Touch & No Touch' && ((direction==='up' && isDown) || (direction==='down' && !isDown))) {
       addLog('Selected direction conflicts with current tick trend; no trade sent.')
