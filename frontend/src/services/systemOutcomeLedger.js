@@ -71,3 +71,14 @@ export function createSystemOutcomeLedger({systemId,accountId,storage}={}) {
     list(){return read().filter(row=>row.systemId===systemId&&row.accountId===String(accountId));}
   });
 }
+
+
+/** Record one broker-confirmed settlement without allowing learning storage to interrupt execution. */
+export function recordSystemOutcome({ systemId, accountId, profile, outcome } = {}) {
+  try {
+    if (!accountId || !outcome?.contractId) return { inserted:false, reason:'MISSING_ACCOUNT_OR_CONTRACT_ID' };
+    return createSystemOutcomeLedger({ systemId, accountId }).record(profile, outcome);
+  } catch (error) {
+    return { inserted:false, reason:'LEARNING_RECORD_FAILED', error:error?.message || String(error) };
+  }
+}
