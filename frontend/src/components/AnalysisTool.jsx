@@ -82,7 +82,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
   const activeRule = getTimeframeRule(tradeType, subTradeType)
   const activeTimeframeUnit = activeRule.units.includes(timeframeUnit) ? timeframeUnit : activeRule.defaultUnit
   const addLog=msg=>setAiLogs(prev=>[...prev.slice(-1999),`[${new Date().toLocaleTimeString()}] ${msg}`])
-  configRef.current={tradeType,subTradeType,option,predictedDigit:Number(predictedDigit),...normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType),timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',analysisDuration,lastDigits,currency}
+  configRef.current={tradeType,subTradeType,option,predictedDigit:Number(predictedDigit),...normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType),timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',analysisDuration,lastDigits,currency,accountId}
   useEffect(()=>{if(SUB_TRADE_TYPES[tradeType]?.length)setSubTradeType(SUB_TRADE_TYPES[tradeType][0]);else setSubTradeType('')},[tradeType])
   useEffect(()=>{if(subTradeType&&OPTIONS[subTradeType])setOption(OPTIONS[subTradeType][0])},[subTradeType])
   useEffect(()=>{const rule=getTimeframeRule(tradeType,subTradeType),unit=rule?.defaultUnit||'Ticks';setTimeframeUnit(unit);setDurationValue(rule?.ranges?.[unit]?.[0]||1)},[tradeType])
@@ -101,7 +101,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
       const moves=recentValues.slice(1).map((value,index)=>value-recentValues[index])
       const upMoves=moves.filter(value=>value>0).length,downMoves=moves.filter(value=>value<0).length
       const marketCondition=moves.length<5?'Insufficient live movement context':upMoves>downMoves*1.25?'Bullish momentum':downMoves>upMoves*1.25?'Bearish momentum':'Mixed / range-bound'
-      const signal={...best.signal,id:`analysis-${best.symbol}-${nowSignal}`,source:'analysis-tool-live',market:label,entryPoint,entry:entryPoint,marketCondition,createdAt:nowSignal,setupScore:candidate.score,confidence:candidate.score,predictedDigit:config.tradeType==='Digits'?Number(config.predictedDigit):best.signal.predictedDigit,barrier:best.signal.barrier||(config.tradeType==='Digits'?String(config.predictedDigit):''),duration:best.signal.duration,timeframeUnit:best.signal.timeframeUnit,timeframeMode:config.timeframeMode || 'Selected',contractDuration:best.signal.contractTimeframe,expiryEpoch:best.signal.expiryEpoch,researchOnly:true}
+      const signal={...best.signal,id:`analysis-${best.symbol}-${nowSignal}`,source:'analysis-tool-live',accountId,market:label,entryPoint,entry:entryPoint,marketCondition,createdAt:nowSignal,setupScore:candidate.score,confidence:candidate.score,predictedDigit:config.tradeType==='Digits'?Number(config.predictedDigit):best.signal.predictedDigit,barrier:best.signal.barrier||(config.tradeType==='Digits'?String(config.predictedDigit):''),duration:best.signal.duration,timeframeUnit:best.signal.timeframeUnit,timeframeMode:config.timeframeMode || 'Selected',contractDuration:best.signal.contractTimeframe,expiryEpoch:best.signal.expiryEpoch,researchOnly:true}
       if(onSignalGenerated)onSignalGenerated(signal)
       lastEmittedSignalRef.current[signalKey]=nowSignal
       if(config.tradeType==='Digits'&&signal.timeframeUnit==='Ticks'&&!paperQuoteInFlightRef.current.has(signalKey)&&getPaperForwardSummary({...signal,currency:config.currency}).pending===0){
