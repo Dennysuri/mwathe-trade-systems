@@ -11,6 +11,8 @@ import { validateProposalQuote } from '../services/derivContractValidation.js'
 import { seedMarketHistory, recordMarketTick, getMarketBehaviorProfile, isMarketFresh, resetMarketBehaviorProfiles } from '../services/marketBehaviorIntelligence'
 import { assessCandidateConfidence, rankValidatedCandidates } from '../services/candidateDecisionIntelligence'
 import { evaluateAutoDAI } from '../services/independentSystemStrategies.js'
+import { recordSystemOutcome } from '../services/systemOutcomeLedger.js'
+import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -461,6 +463,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     session.totalTrades += 1
     const settledSignal = pendingEntryRef.current || {}
     const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI', accountType: /^VRTC/i.test(String(accountId || '')) ? 'demo' : 'real', quote: settledSignal.quote })
+    recordSystemOutcome({ systemId: TRADING_SYSTEMS.AUTOD_AI, accountId, profile: settledSignal, outcome: { contractId: currentContract?.id, profit, stake: settledSignal.stake ?? session.stake, askPrice: settledSignal.quote?.ask_price, payout: settledSignal.quote?.payout, settledAt: Date.now() } })
     recordAdaptiveOutcome(settledSignal, { profit, stake: session.stake, bot: 'AutoD AI' })
     recoveryLedgerRef.current = recordRecoveryOutcome(recoveryLedgerRef.current, { profit, baseStakeWinProfit: Number(settledSignal.baseStakeWinProfit) || 0 })
     if (outcomeStats) addLog(`Settled ${outcomeStats.trades} exact-profile contracts; ${outcomeStats.wins} wins, ${outcomeStats.losses} losses.`)
