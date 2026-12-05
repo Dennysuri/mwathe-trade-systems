@@ -6,7 +6,7 @@ import { evaluateForwardCalibrationGate } from '../services/forwardCalibrationGa
 import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
 import { validateProposalQuote } from '../services/derivContractValidation.js'
 import { evaluateAutomatedBot } from '../services/independentSystemStrategies.js'
-import { recordSystemOutcome } from '../services/systemOutcomeLedger.js'
+import { recordSystemOutcome, summarizeSystemOutcomes } from '../services/systemOutcomeLedger.js'
 import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 import { getForwardContractCalibration, recordContractOutcome } from '../services/contractOutcomeIntelligence'
 import { evaluateAccountRisk } from '../services/adaptiveTradingIntelligence'
@@ -418,7 +418,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
     for(const market of freshMarkets){
       for(const selectedOption of selectedOptions){
         const profile={...selectedConfig,option:selectedOption}
-        const decision=evaluateAutomatedBot(market,profile)
+        const learning=summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.AUTOMATED_BOT,accountId,profile})
+        const decision=evaluateAutomatedBot(market,{...profile,learning})
         if(!decision)continue
         independentCandidates.push({
           symbol:market.symbol,
