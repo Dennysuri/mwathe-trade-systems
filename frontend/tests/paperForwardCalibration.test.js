@@ -149,3 +149,16 @@ test('recent regime deterioration disables an otherwise strong lifetime calibrat
   assert.equal(summary.calibrated,false);
 });
 
+
+test('paper-forward calibration is isolated between Deriv accounts',()=>{
+  resetPaperTrials();
+  resetStorage();
+  const base={symbol:'R_100',tradeType:'Digits',subTradeType:'Even/Odd',option:'Even',
+    predictedDigit:4,duration:1,timeframeUnit:'Ticks',currency:'USD'};
+  const accountA={...base,accountId:'VRTC-A'};
+  const accountB={...base,accountId:'VRTC-B'};
+  assert.equal(beginPaperTrial({...accountA,id:'account-a'},{quote:quote()}),true);
+  advancePaperTrials('R_100',123.42);
+  assert.equal(getPaperForwardSummary(accountA).trades,1);
+  assert.equal(getPaperForwardSummary(accountB).trades,0);
+});
