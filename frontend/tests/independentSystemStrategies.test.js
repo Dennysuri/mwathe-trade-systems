@@ -108,6 +108,10 @@ test('Touch and No Touch use first-passage survival over the same signed barrier
   assert.ok(Math.abs(hit.features.successRate+avoid.features.successRate-1)<1e-9);
   assert.match(hit.rationale,/first-passage/);
   assert.equal(evaluateDennyBots(market(),{...touch,timeframeUnit:'Seconds'}),null);
+  const liveCadence={...market(),tickTimes:Array.from({length:180},(_,i)=>Date.now()-(180-i)*1000)};
+  assert.ok(evaluateDennyBots(liveCadence,{...touch,timeframeUnit:'Seconds'}));
+  assert.ok(evaluateAutomatedBot(liveCadence,{...touch,timeframeUnit:'Seconds'}));
+  assert.ok(evaluateAnalysisTool([liveCadence],[{...touch,timeframeUnit:'Seconds'}]).length>0);
 });
 
 test('Analysis Tool and Automated Bot use the first-passage model for tick-based Touch contracts',()=>{
