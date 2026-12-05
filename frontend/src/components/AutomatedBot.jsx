@@ -4,6 +4,7 @@ import { buildProposal, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { evaluateForwardCalibrationGate } from '../services/forwardCalibrationGate'
 import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
+import { validateProposalQuote } from '../services/derivContractValidation.js'
 import { rankLiveStrategyUniverse } from '../services/strategyUniverse'
 import { evaluateAutomatedBot } from '../services/independentSystemStrategies.js'
 import { getForwardContractCalibration, recordContractOutcome } from '../services/contractOutcomeIntelligence'
@@ -547,8 +548,16 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         let quoteRecovery = null
         let quoteConverged = false
         for (let quoteAttempt = 0; quoteAttempt < 3; quoteAttempt++) {
-          proposalRes = await wsRequest(buildProposal(signal, requestedStake))
+          const proposalRequest=buildProposal(signal, requestedStake)
+          const quoteRequestedAt=Date.now()
+          proposalRes = await wsRequest(proposalRequest)
           if (!isRunningRef.current) break
+          const quoteValidation=validateProposalQuote(proposalRes,{
+            receivedAt:quoteRequestedAt,now:Date.now(),maxAgeMs:5000,
+            expectedSymbol:proposalRequest.underlying_symbol,
+            expectedContractType:proposalRequest.contract_type
+          })
+          if(!quoteValidation.valid)throw new Error(`Proposal rejected: ${quoteValidation.reason}. No purchase sent.`)
           const quoteAsk = Number(proposalRes.proposal?.ask_price)
           const quotePayout = Number(proposalRes.proposal?.payout)
           const quoteNetRate = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : 0
