@@ -510,8 +510,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           const quotePayout = Number(proposalRes.proposal?.payout)
           const quoteNetRate = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : 0
           quoteRecovery = nextRecoveryStake(recoveryLedgerRef.current, {
-            baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
-            netProfitPerUnit: quoteNetRate
+            baseStake: parseFloat(stake) || 1, currentStake: currentStakeRef.current,
+            martingaleFactor: parseFloat(martingaleFactor) || 1, netProfitPerUnit: quoteNetRate
           })
           if (!quoteRecovery.allowed) {
             addLog('Recovery limit reached; no further entry will be placed.')
@@ -595,8 +595,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           profit, baseStakeWinProfit: (parseFloat(stake) || 1) * netProfitPerUnit
         })
         const recoveryDecision = nextRecoveryStake(recoveryLedgerRef.current, {
-          baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
-          netProfitPerUnit
+          baseStake: parseFloat(stake) || 1, currentStake: currentStakeRef.current,
+          martingaleFactor: parseFloat(martingaleFactor) || 1, netProfitPerUnit
         })
         if (!recoveryDecision.allowed) {
           addLog('Recovery limit reached; new entries stopped.')
