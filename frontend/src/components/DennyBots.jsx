@@ -83,6 +83,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const [minConfidence, setMinConfidence] = useState('70')
   
   const [isRunning, setIsRunning] = useState(false)
+  const [wsConnected, setWsConnected] = useState(false)
   const [activeContractId, setActiveContractId] = useState(null)
   const [validationError, setValidationError] = useState('')
   const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:denny-bots-logs:v1') || 'null') || ['System initialized.'] } catch { return ['System initialized.'] } })
@@ -98,6 +99,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const shouldAutoScrollRef = useRef(true)
   const wsRef = useRef(null)
   const isRunningRef = useRef(false)
+  const balanceReadyRef = useRef(balanceReady)
+  balanceReadyRef.current = balanceReady
   const reqIdRef = useRef(1)
   const tickHistoryRef = useRef([])
   const tickSubscriptionRef = useRef(null)
@@ -128,10 +131,31 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
 
   useEffect(() => {
     let disposed = false
+    let connecting = false
+    let reconnectTimer = null
+    let reconnectAttempt = 0
+    setWsConnected(false)
     if (!token || !accountId) return undefined
+
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer) return
+      const delay = Math.min(1000 * (2 ** reconnectAttempt), 15000)
+      reconnectAttempt += 1
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null
+        void connectWS()
+      }, delay)
+    }
+
     const connectWS = async () => {
+      if (disposed || connecting) return
+      connecting = true
       try {
-        const response = await fetch(`https://api.derivws.com/trading/v1/options/accounts/${accountId}/otp`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } })
+        const response = await fetch(`https://api.derivws.com/trading/v1/options/accounts/${accountId}/otp`, {
+          method: 'POST',
+          headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
+        })
+        if (!response.ok) throw new Error(`HTTP ${response.status}`)
         const data = await response.json()
         if (disposed) return
         const wsUrl = data.data?.url
@@ -139,7 +163,11 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         if (wsRef.current) { const previous = wsRef.current; wsRef.current = null; previous.close() }
         const ws = new WebSocket(wsUrl)
         wsRef.current = ws
-        ws.onopen = () => { 
+        ws.onopen = () => {
+          if (disposed || wsRef.current !== ws) { ws.close(); return }
+          connecting = false
+          reconnectAttempt = 0
+          setWsConnected(true)
           addLog('✅ Connected to Deriv API')
           ws.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
           ws.send(JSON.stringify({ ticks_history: SYMBOL_MAP[selectedMarket], count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqIdRef.current++ }))
@@ -148,17 +176,51 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           if (disposed || wsRef.current !== ws) return
           try {
             const msg = JSON.parse(event.data)
-            if (msg.msg_type === 'history' && msg.history?.prices) { tickHistoryRef.current = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500); if (msg.subscription?.id) tickSubscriptionRef.current = msg.subscription.id }
-            if (msg.msg_type === 'tick') tickHistoryRef.current = [...tickHistoryRef.current, Number(msg.tick.quote)].slice(-500)
-            if (msg.msg_type === 'balance' && onBalanceUpdate) onBalanceUpdate(parseFloat(msg.balance.balance))
+            if (msg.msg_type === 'history' && msg.history?.prices) {
+              tickHistoryRef.current = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500)
+              if (msg.subscription?.id) tickSubscriptionRef.current = msg.subscription.id
+            }
+            if (msg.msg_type === 'tick' && Number.isFinite(Number(msg.tick?.quote))) {
+              tickHistoryRef.current = [...tickHistoryRef.current, Number(msg.tick.quote)].slice(-500)
+            }
+            if (msg.msg_type === 'balance' && Number.isFinite(Number(msg.balance?.balance)) && onBalanceUpdate) {
+              onBalanceUpdate(Number(msg.balance.balance))
+            }
           } catch (e) {}
         }
-        ws.onerror = () => { if (!disposed && wsRef.current === ws) addLog('❌ WS Error') }
-        ws.onclose = () => { if (!disposed && wsRef.current === ws) { wsRef.current = null; addLog('🔌 Disconnected') } }
-      } catch (err) { addLog(` Connection failed`) }
+        ws.onerror = () => {
+          if (!disposed && wsRef.current === ws) {
+            setWsConnected(false)
+            addLog('Deriv connection interrupted; reconnecting.')
+          }
+        }
+        ws.onclose = () => {
+          if (disposed || wsRef.current !== ws) return
+          wsRef.current = null
+          connecting = false
+          setWsConnected(false)
+          addLog('Deriv connection closed; restoring connection.')
+          scheduleReconnect()
+        }
+      } catch (err) {
+        connecting = false
+        if (!disposed) {
+          setWsConnected(false)
+          addLog(`Deriv connection failed (${err.message}); retrying.`)
+          scheduleReconnect()
+        }
+      }
     }
-    connectWS()
-    return () => { disposed = true; isRunningRef.current = false; setIsRunning(false); if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() } }
+
+    void connectWS()
+    return () => {
+      disposed = true
+      if (reconnectTimer) clearTimeout(reconnectTimer)
+      isRunningRef.current = false
+      setIsRunning(false)
+      setWsConnected(false)
+      if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() }
+    }
   }, [token, accountId])
 
   const wsRequest = (request) => {
@@ -249,6 +311,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const runTradeCycle = async () => {
     while (isRunningRef.current) {
       try {
+        if (!balanceReadyRef.current) { await new Promise(r => setTimeout(r, 500)); continue }
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
           await new Promise(r => setTimeout(r, 2000))
           continue
@@ -400,7 +463,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
 
   const startBot = () => {
     setValidationError('')
-    if (!balanceReady) { setValidationError('Waiting for the selected account balance to be confirmed.'); return }
+    if (!balanceReady || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError(!balanceReady ? 'Waiting for the selected account balance to be confirmed.' : 'Waiting for the Deriv trading connection to be ready.'); return }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }
     isRunningRef.current = true
     setIsRunning(true)
@@ -427,9 +490,21 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   }
   useEffect(() => {
     if (!connectedMode) return
-    if (analysisRunning && !isRunningRef.current) startBot()
-    else if (!analysisRunning && isRunningRef.current) stopBot()
-  }, [analysisRunning, connectedMode])
+    if (!analysisRunning) {
+      if (isRunningRef.current) stopBot()
+      return
+    }
+    if (isRunningRef.current) return
+    if (!balanceReady) {
+      setValidationError('Waiting for the selected account balance to be confirmed.')
+      return
+    }
+    if (!wsConnected || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      setValidationError('Waiting for the Deriv trading connection to be ready.')
+      return
+    }
+    startBot()
+  }, [analysisRunning, connectedMode, balanceReady, wsConnected, accountId])
 
   const rules = TIMEFRAME_RULES[tradeType]
   const winRate = totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : '0.0'

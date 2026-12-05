@@ -70,6 +70,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const consecutiveLossesRef = useRef(0)
   const lastResearchNoticeRef = useRef('')
   const lastCalibrationNoticeRef = useRef('')
+  const cycleErrorRef = useRef({ message: '', count: 0 })
   const balanceWaitLoggedRef = useRef(false)
   const shouldAutoScrollRef = useRef(true)
   const accountBalanceRef = useRef(null)
@@ -288,21 +289,45 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
 
   const wsRequest = (request) => {
     return new Promise((resolve, reject) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return reject(new Error('WebSocket not connected'))
+      const socket = wsRef.current
+      if (!socket || socket.readyState !== WebSocket.OPEN) return reject(new Error('WebSocket not connected'))
       const req_id = reqIdRef.current++
+      let timeoutId = null
+      let settled = false
+      const cleanup = () => {
+        if (timeoutId) clearTimeout(timeoutId)
+        socket.removeEventListener('message', onMessage)
+        socket.removeEventListener('close', onClose)
+        socket.removeEventListener('error', onError)
+      }
+      const finish = (callback, value) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        callback(value)
+      }
       const onMessage = (event) => {
         try {
           const msg = JSON.parse(event.data)
-          if (msg.req_id === req_id) {
-            wsRef.current.removeEventListener('message', onMessage)
-            if (msg.error) reject(new Error(msg.error.message || 'API Error'))
-            else resolve(msg)
-          }
-        } catch (e) {}
+          if (msg.req_id !== req_id) return
+          if (msg.error) finish(reject, new Error(msg.error.message || 'Deriv API error'))
+          else finish(resolve, msg)
+        } catch (error) {
+          if (error instanceof SyntaxError) return
+          finish(reject, error)
+        }
       }
-      wsRef.current.addEventListener('message', onMessage)
-      wsRef.current.send(JSON.stringify({ ...request, req_id }))
-      setTimeout(() => { wsRef.current.removeEventListener('message', onMessage); reject(new Error('Timeout')) }, 15000)
+      const onClose = () => finish(reject, new Error('Deriv connection closed while waiting for a response'))
+      const onError = () => finish(reject, new Error('Deriv connection error while waiting for a response'))
+      socket.addEventListener('message', onMessage)
+      socket.addEventListener('close', onClose, { once: true })
+      socket.addEventListener('error', onError, { once: true })
+      timeoutId = setTimeout(() => finish(reject, new Error(`Deriv request timed out (${Object.keys(request).find(key => request[key] === 1) || 'request'}).`)), 15000)
+      try {
+        socket.send(JSON.stringify({ ...request, req_id }))
+      } catch (error) {
+        finish(reject, error)
+      }
     })
   }
 
@@ -509,8 +534,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           const quotePayout = Number(proposalRes.proposal?.payout)
           const quoteNetRate = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : 0
           quoteRecovery = nextRecoveryStake(recoveryLedgerRef.current, {
-            baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
-            netProfitPerUnit: quoteNetRate
+            baseStake: parseFloat(stake) || 1, currentStake: currentStakeRef.current,
+            martingaleFactor: parseFloat(martingaleFactor) || 1, netProfitPerUnit: quoteNetRate
           })
           if (!quoteRecovery.allowed) {
             addLog('Recovery limit reached; no further entry will be placed.')
@@ -567,6 +592,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
         const profit = parseFloat(contractResult.profit || 0); const isWin = profit > 0
+        cycleErrorRef.current = { message: '', count: 0 }
         recordContractOutcome(signal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Automated Bot', accountType, quote: proposalRes.proposal })
         recordAdaptiveOutcome(signal, { profit, stake: currentStakeRef.current, score: currentTarget.score, bot: 'Automated Bot' })
         
@@ -593,8 +619,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           profit, baseStakeWinProfit: (parseFloat(stake) || 1) * netProfitPerUnit
         })
         const recoveryDecision = nextRecoveryStake(recoveryLedgerRef.current, {
-          baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
-          netProfitPerUnit
+          baseStake: parseFloat(stake) || 1, currentStake: currentStakeRef.current,
+          martingaleFactor: parseFloat(martingaleFactor) || 1, netProfitPerUnit
         })
         if (!recoveryDecision.allowed) {
           addLog('Recovery limit reached; new entries stopped.')
@@ -606,7 +632,17 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         if (sessionPLRef.current >= parseFloat(targetProfit)) { addLog(`Profit target reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         if (sessionPLRef.current <= -parseFloat(stopLoss)) { addLog(`Configured loss limit reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         await new Promise(r => setTimeout(r, 250))
-      } catch (error) { if (!isRunningRef.current) break; addLog('Trading cycle error; retrying after a pause.'); await new Promise(r => setTimeout(r, 2000)) }
+      } catch (error) {
+        if (!isRunningRef.current) break
+        const message = String(error?.message || 'Unknown error').slice(0, 180)
+        const previous = cycleErrorRef.current
+        const count = previous.message === message ? previous.count + 1 : 1
+        cycleErrorRef.current = { message, count }
+        if (count === 1 || count % 5 === 0) {
+          addLog(`Trading cycle error: ${message}. Retrying (repeat ${count}).`)
+        }
+        await new Promise(r => setTimeout(r, 2000))
+      }
     }
     researchInFlightRef.current = false
   }
