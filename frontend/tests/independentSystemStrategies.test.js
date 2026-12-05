@@ -73,6 +73,16 @@ test('Touch and No Touch use first-passage survival over the same signed barrier
   assert.equal(evaluateDennyBots(market(),{...touch,timeframeUnit:'Seconds'}),null);
 });
 
+test('Analysis Tool and Automated Bot use the first-passage model for tick-based Touch contracts',()=>{
+  const touch={tradeType:'Touch & No Touch',subTradeType:'Touch/No Touch',option:'Touch',duration:10,timeframeUnit:'Ticks'};
+  const analysis=evaluateAnalysisTool([market()],[touch]);
+  const automated=evaluateAutomatedBot(market(),touch);
+  assert.ok(analysis.length>0);
+  assert.ok(automated);
+  assert.match(analysis[0].barrier,/^[+-]/);
+  assert.match(automated.barrier,/^[+-]/);
+});
+
 test('engines do not emit a trade for a profile that is not mapped to a Deriv contract',()=>{
   const unsupported={...profile,tradeType:'Imaginary',subTradeType:'Unknown',option:'Buy'};
   assert.deepEqual(evaluateAnalysisTool([market()],[unsupported]),[]);
