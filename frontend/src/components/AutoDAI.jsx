@@ -10,7 +10,7 @@ import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { validateProposalQuote } from '../services/derivContractValidation.js'
 import { seedMarketHistory, recordMarketTick, isMarketFresh, resetMarketBehaviorProfiles } from '../services/marketBehaviorIntelligence'
 import { evaluateAutoDAI } from '../services/independentSystemStrategies.js'
-import { recordSystemOutcome } from '../services/systemOutcomeLedger.js'
+import { recordSystemOutcome, summarizeSystemOutcomes } from '../services/systemOutcomeLedger.js'
 import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 
 const copyLogFeed = async (entries) => {
@@ -333,7 +333,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
           :config.subTradeType==='Touch/No Touch'?['Touch','No Touch']
           :config.subTradeType==='Multipliers'||config.subTradeType==='Turbos'?['Up','Down']
           :config.subTradeType==='Call/Put'?['Call','Put']:[]) : [config.option]
-      const independentProfiles=optionsForProfile.map(option=>({...config,option,duration:Number(config.durationValue||config.duration||1),timeframeUnit:config.timeframeUnit||'Auto'}))
+      const independentProfiles=optionsForProfile.map(option=>{const profile={...config,option,duration:Number(config.durationValue||config.duration||1),timeframeUnit:config.timeframeUnit||'Auto'};return {...profile,learning:summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.AUTOD_AI,accountId,profile})}})
       const independentCandidates=evaluateAutoDAI(opportunityMarkets,independentProfiles,{minObservations:80})
       const independentByKey=new Map(independentCandidates.map(item=>[`${item.symbol}|${item.option}`,item]))
       const candidates=[]
