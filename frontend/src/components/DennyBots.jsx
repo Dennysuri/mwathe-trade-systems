@@ -68,6 +68,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   balanceReadyRef.current = balanceReady
   const reqIdRef = useRef(1)
   const tickHistoryRef = useRef([])
+  const lastLiveTickAtRef = useRef(0)
   const tickSubscriptionRef = useRef(null)
   const currentStakeRef = useRef(1.00)
   const sessionPLRef = useRef(0.00)
@@ -147,6 +148,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
             }
             if (msg.msg_type === 'tick' && Number.isFinite(Number(msg.tick?.quote))) {
               tickHistoryRef.current = [...tickHistoryRef.current, Number(msg.tick.quote)].slice(-500)
+              lastLiveTickAtRef.current = Date.now()
             }
             if (msg.msg_type === 'balance' && Number.isFinite(Number(msg.balance?.balance)) && onBalanceUpdate) {
               onBalanceUpdate(Number(msg.balance.balance))
@@ -289,6 +291,11 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           await wsRequest({ ticks_history: symbol, count: 50, end: 'latest', style: 'ticks' })
           await new Promise(r => setTimeout(r, 2000))
         }
+        if(!lastLiveTickAtRef.current||Date.now()-lastLiveTickAtRef.current>5000){
+          addLog('Waiting for a fresh live tick on the selected market.',true)
+          await new Promise(r=>setTimeout(r,500))
+          continue
+        }
 
         let independentOption = option, selectedIndependentSignal = null
         if (!connectedMode) {
@@ -304,7 +311,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
               :subTradeType==='Touch/No Touch'?['Touch','No Touch']
               :subTradeType==='Multipliers'||subTradeType==='Turbos'?['Up','Down']
               :subTradeType==='Call/Put'?['Call','Put']:[]) : [independentOption]
-          const dennyMarket={symbol, name:selectedMarket, prices:tickHistoryRef.current, lastLiveAt:Date.now()}
+          const dennyMarket={symbol, name:selectedMarket, prices:tickHistoryRef.current, lastLiveAt:lastLiveTickAtRef.current}
           const dennyRecent=tickHistoryRef.current.slice(-21)
           const dennyMoves=dennyRecent.slice(1).map((value,index)=>Math.abs(value-dennyRecent[index]))
           const dennyBarrierStep=Math.max(dennyMoves.reduce((sum,value)=>sum+value,0)/Math.max(1,dennyMoves.length)*2,Math.abs(dennyRecent.at(-1)||1)*0.0001)
