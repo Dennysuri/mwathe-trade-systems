@@ -10,7 +10,7 @@ import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { validateProposalQuote } from '../services/derivContractValidation.js'
 import { seedMarketHistory, recordMarketTick, isMarketFresh, resetMarketBehaviorProfiles } from '../services/marketBehaviorIntelligence'
 import { evaluateAutoDAI } from '../services/independentSystemStrategies.js'
-import { recordSystemOutcome, summarizeSystemOutcomes } from '../services/systemOutcomeLedger.js'
+import { recordSystemOutcome, summarizeSystemOutcomes, claimContractSettlement } from '../services/systemOutcomeLedger.js'
 import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 
 const copyLogFeed = async (entries) => {
@@ -275,10 +275,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                 const contract = msg.proposal_open_contract
                 if (contract.is_sold || contract.is_expired) {
                   const settledId=String(contract.contract_id||currentContract?.id||'')
-                  if(settledId&&!settledContractsRef.current.has(settledId)){
-                    settledContractsRef.current.add(settledId)
-                    handleContractResult(parseFloat(contract.profit),contract)
-                  }
+                  if(claimContractSettlement(settledContractsRef.current,settledId))handleContractResult(parseFloat(contract.profit),contract)
                   setCurrentContract(null)
                   autoExitRequestedRef.current.delete(contract.contract_id)
                 } else {
