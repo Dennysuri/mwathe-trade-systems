@@ -97,6 +97,7 @@ function evaluateAnalysisDigitEvent(prices,profile,pipSize) {
   const rho=binarySerialCorrelation(indicators);
   const effectiveObservations=Math.max(1,Math.min(recent.length,Math.floor(recent.length*(1-rho)/(1+rho))));
   const edge=recentRate-priorRate;
+  if(effectiveObservations<20||Math.abs(edge)<0.05)return null;
   return {observations:digits.length,recentRate,priorRate,edge,drift:Math.abs(edge),
     effectiveObservations,serialCorrelation:rho,latestDigit:digits.at(-1)};
 }
@@ -112,6 +113,7 @@ function evaluateAutomatedDigitEvent(prices,profile,pipSize) {
   const conditionalRate=(transitions.filter(predicate).length+1)/(transitions.length+2);
   const baselineRate=rateOf(digits.slice(-120),predicate);
   const edge=conditionalRate-baselineRate;
+  if(Math.abs(edge)<0.05)return null;
   return {observations:digits.length,transitionSamples:transitions.length,currentDigit:current,
     conditionalRate,baselineRate,edge,drift:Math.abs(edge),persistence:1-Math.abs(edge)};
 }
@@ -130,6 +132,7 @@ function evaluateAutoDDigitEvent(prices,profile,pipSize) {
   const recentRate=rateOf(recent,predicate),priorRate=rateOf(prior,predicate);
   const entropyShift=entropy(recent)-entropy(prior);
   const edge=recentRate-priorRate;
+  if(totalVariation<0.08&&Math.abs(edge)<0.08)return null;
   return {observations:digits.length,recentRate,priorRate,edge,drift:totalVariation,
     totalVariation,entropyShift,latestDigit:digits.at(-1)};
 }
@@ -144,6 +147,7 @@ function evaluateDennyDigitEvent(prices,profile,pipSize) {
   let runLength=1;
   for(let i=digits.length-2;i>=0&&digits[i]===digits.at(-1);i--)runLength++;
   const edge=recentRate-priorRate;
+  if(Math.abs(edge)<0.05)return null;
   return {observations:digits.length,recentRate,priorRate,edge,drift:Math.abs(edge),
     runLength,latestDigit:digits.at(-1),targetEventNow:predicate(digits.at(-1))};
 }
