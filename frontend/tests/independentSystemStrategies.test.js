@@ -94,6 +94,17 @@ test('Analysis Tool and Automated Bot use the first-passage model for tick-based
   assert.match(automated.barrier,/^[+-]/);
 });
 
+test('Multipliers and Turbos use dedicated contract-family models while Vanillas fail closed without expiry evidence',()=>{
+  const multiplier=evaluateDennyBots(market(),{tradeType:'Multipliers',subTradeType:'Multipliers',option:'Up',duration:1,timeframeUnit:'Ticks'});
+  const turbo=evaluateDennyBots(market(),{tradeType:'Turbos',subTradeType:'Turbos',option:'Up',duration:5,timeframeUnit:'Ticks'});
+  const vanilla=evaluateDennyBots(market(),{tradeType:'Vanillas',subTradeType:'Call/Put',option:'Call',duration:5,timeframeUnit:'Seconds'});
+  assert.ok(multiplier);
+  assert.ok(turbo);
+  assert.match(multiplier.rationale,/multiplier model/i);
+  assert.match(turbo.rationale,/turbo model/i);
+  assert.equal(vanilla,null);
+});
+
 test('engines do not emit a trade for a profile that is not mapped to a Deriv contract',()=>{
   const unsupported={...profile,tradeType:'Imaginary',subTradeType:'Unknown',option:'Buy'};
   assert.deepEqual(evaluateAnalysisTool([market()],[unsupported]),[]);
