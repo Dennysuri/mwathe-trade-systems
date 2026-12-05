@@ -69,6 +69,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const reqIdRef = useRef(1)
   const tickHistoryRef = useRef([])
   const lastLiveTickAtRef = useRef(0)
+  const liveTickTimesRef = useRef([])
   const tickSubscriptionRef = useRef(null)
   const currentStakeRef = useRef(1.00)
   const sessionPLRef = useRef(0.00)
@@ -149,6 +150,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
             if (msg.msg_type === 'tick' && Number.isFinite(Number(msg.tick?.quote))) {
               tickHistoryRef.current = [...tickHistoryRef.current, Number(msg.tick.quote)].slice(-500)
               lastLiveTickAtRef.current = Date.now()
+              liveTickTimesRef.current = [...liveTickTimesRef.current,lastLiveTickAtRef.current].slice(-200)
             }
             if (msg.msg_type === 'balance' && Number.isFinite(Number(msg.balance?.balance)) && onBalanceUpdate) {
               onBalanceUpdate(Number(msg.balance.balance))
@@ -311,7 +313,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
               :subTradeType==='Touch/No Touch'?['Touch','No Touch']
               :subTradeType==='Multipliers'||subTradeType==='Turbos'?['Up','Down']
               :subTradeType==='Call/Put'?['Call','Put']:[]) : [independentOption]
-          const dennyMarket={symbol, name:selectedMarket, prices:tickHistoryRef.current, lastLiveAt:lastLiveTickAtRef.current}
+          const dennyMarket={symbol, name:selectedMarket, prices:tickHistoryRef.current, tickTimes:liveTickTimesRef.current, lastLiveAt:lastLiveTickAtRef.current}
           const dennyRecent=tickHistoryRef.current.slice(-21)
           const dennyMoves=dennyRecent.slice(1).map((value,index)=>Math.abs(value-dennyRecent[index]))
           const dennyBarrierStep=Math.max(dennyMoves.reduce((sum,value)=>sum+value,0)/Math.max(1,dennyMoves.length)*2,Math.abs(dennyRecent.at(-1)||1)*0.0001)
@@ -366,7 +368,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         } else {
           const symbol = SYMBOL_MAP[selectedMarket]
           const tradeStake = roundStake(currentStakeRef.current)
-          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(tradeType==='Touch & No Touch'||subTradeType==='Higher/Lower')?(selectedIndependentSignal?.barrier||''):''; const timing = normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,...timing,timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',createdAt:Date.now(),expiryEpoch:Date.now()/1000+Number(timing.duration)*({Ticks:1,Seconds:1,Minutes:60,Hours:3600}[timing.timeframeUnit]||1)}
+          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(tradeType==='Touch & No Touch'||subTradeType==='Higher/Lower')?(selectedIndependentSignal?.barrier||''):''; const timing = normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,...timing,timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',createdAt:Date.now(),expiryEpoch:Date.now()/1000+Number(timing.duration)*({Ticks:1,Seconds:1,Minutes:60,Hours:3600,Days:86400}[timing.timeframeUnit]||1)}
           executionSignal = signal
           proposalReq = buildProposal(signal, tradeStake, currency)
         }
