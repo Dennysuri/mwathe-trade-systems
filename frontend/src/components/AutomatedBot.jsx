@@ -150,6 +150,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
               if (symbol) {
                 tickDataRef.current[symbol] = seedTickBuffer(msg.history.prices, pendingLiveTicksRef.current[symbol] || [])
                 liveTickDataRef.current[symbol] = []
+                liveTickTimesRef.current[symbol] = liveTickTimesRef.current[symbol] || []
                 historySeededRef.current[symbol] = true
                 lastLiveAtRef.current[symbol] = 0
                 liveTickCountRef.current[symbol] = 0
@@ -158,10 +159,12 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
             }
             if (msg.msg_type === 'tick' && msg.tick?.symbol) {
               const symbol = msg.tick.symbol
+              const tickAt=Date.now()
+              liveTickTimesRef.current[symbol] = [...(liveTickTimesRef.current[symbol]||[]),tickAt].slice(-200)
               if (historySeededRef.current[symbol]) {
                 tickDataRef.current[symbol] = appendTickBuffer(tickDataRef.current[symbol], msg.tick.quote)
                 liveTickDataRef.current[symbol] = appendTickBuffer(liveTickDataRef.current[symbol], msg.tick.quote)
-                lastLiveAtRef.current[symbol] = Date.now()
+                lastLiveAtRef.current[symbol] = tickAt
                 liveTickCountRef.current[symbol] = (liveTickCountRef.current[symbol] || 0) + 1
               } else {
                 pendingLiveTicksRef.current[symbol] = appendTickBuffer(pendingLiveTicksRef.current[symbol], msg.tick.quote)
@@ -193,6 +196,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           liveTickDataRef.current = {}
           liveTickCountRef.current = {}
           lastLiveAtRef.current = {}
+          liveTickTimesRef.current = {}
           historySeededRef.current = {}
           pendingLiveTicksRef.current = {}
           tickDataRef.current = {}
@@ -398,6 +402,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const scanMarkets = async () => {
     const markets = UNIQUE_MARKETS.map(([name, symbol]) => ({
       name, symbol, prices: tickDataRef.current[symbol] || [], livePrices: liveTickDataRef.current[symbol] || [],
+      tickTimes: liveTickTimesRef.current[symbol] || [],
       lastLiveAt: lastLiveAtRef.current[symbol] || 0,
       liveTicks: liveTickCountRef.current[symbol] || 0
     }))
