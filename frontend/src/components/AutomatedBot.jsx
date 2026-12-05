@@ -5,7 +5,6 @@ import { validateEntryWindow } from '../services/strategyIntelligence'
 import { evaluateForwardCalibrationGate } from '../services/forwardCalibrationGate'
 import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
 import { validateProposalQuote } from '../services/derivContractValidation.js'
-import { rankLiveStrategyUniverse } from '../services/strategyUniverse'
 import { evaluateAutomatedBot } from '../services/independentSystemStrategies.js'
 import { recordSystemOutcome } from '../services/systemOutcomeLedger.js'
 import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
@@ -412,39 +411,33 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         : selectedConfig.subTradeType==='Touch/No Touch'?['Touch','No Touch']
         : selectedConfig.subTradeType==='Multipliers'||selectedConfig.subTradeType==='Turbos'?['Up','Down']
         : selectedConfig.subTradeType==='Call/Put'?['Call','Put']:[]) : [selectedConfig.option]
-    const independentByKey=new Map()
-    for(const market of markets){
+    const independentCandidates=[]
+    const now=Date.now()
+    const freshMarkets=markets.filter(m=>m.lastLiveAt&&now-m.lastLiveAt>=0&&now-m.lastLiveAt<=5000&&Number(m.liveTicks)>=1&&(m.livePrices||[]).length>=1)
+    setResearchMarketCount(freshMarkets.length)
+    for(const market of freshMarkets){
       for(const selectedOption of selectedOptions){
-        const decision=evaluateAutomatedBot(market,{...selectedConfig,option:selectedOption})
-        if(decision)independentByKey.set(`${market.symbol}|${selectedOption}`,decision)
+        const profile={...selectedConfig,option:selectedOption}
+        const decision=evaluateAutomatedBot(market,profile)
+        if(!decision)continue
+        independentCandidates.push({
+          symbol:market.symbol,
+          marketName:market.marketName||market.name||market.symbol,
+          score:decision.setupScore,
+          signal:decision,
+          independentDecision:decision,
+          qualified:true,
+          profile:{tradeType:selectedConfig.tradeType,subTradeType:selectedConfig.subTradeType||'',option:selectedOption,timeframeUnit:selectedConfig.timeframeUnit,duration:Number(selectedConfig.duration)}
+        })
       }
     }
-    const universe = await rankLiveStrategyUniverse(markets, selectedConfig, {
-      now: Date.now(), maxAgeMs: 5000, minLiveTicks: 1,
-      onMarketDiagnostics: setResearchDiagnostics,
-      onResearchCycle: setResearchCycle
-    })
-    // Execution must use the exact user-selected contract family, unit and value.
-    // The research ladder may compare other durations, but those are never executable
-    // when the user has selected a specific timeframe.
-    const now = Date.now()
-    const freshMarketCount = markets.filter(m => m.lastLiveAt && now - m.lastLiveAt >= 0 && now - m.lastLiveAt <= 5000 && Number(m.liveTicks) >= 1 && (m.livePrices || []).length >= 1).length
-    setResearchMarketCount(freshMarketCount)
-    if (universe[0]) { setBestMarket(universe[0].marketName); setConfluenceScore(universe[0].score) }
-    const eligible = universe.filter(item => {
-      const profile = item.profile
-      const exactTimeframe = profile.timeframeUnit === selectedConfig.timeframeUnit
-        && Number(profile.duration) === Number(selectedConfig.duration)
-      const exactOption = !selectedConfig.option || selectedConfig.option === 'Both'
-        || item.signal?.option === selectedConfig.option
-      const independentDecision=independentByKey.get(`${item.symbol}|${item.signal?.option}`)
-      if(independentDecision)item.independentDecision=independentDecision
-      return profile.tradeType === selectedConfig.tradeType
-        && profile.subTradeType === (selectedConfig.subTradeType || '')
-        && exactTimeframe && exactOption && item.qualified === true && Boolean(independentDecision)
-    }).sort((a,b)=>(b.independentDecision?.setupScore||0)-(a.independentDecision?.setupScore||0))
-    latestResearchRef.current = { updatedAt: now, candidates: eligible, marketCount: freshMarketCount }
-    return eligible
+    independentCandidates.sort((a,b)=>b.score-a.score)
+    if(independentCandidates[0]){
+      setBestMarket(independentCandidates[0].marketName)
+      setConfluenceScore(independentCandidates[0].score)
+    }
+    latestResearchRef.current={updatedAt:now,candidates:independentCandidates,marketCount:freshMarkets.length}
+    return independentCandidates
   }
 
   const refreshResearch = async () => {
