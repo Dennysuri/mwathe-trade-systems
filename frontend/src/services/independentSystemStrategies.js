@@ -62,8 +62,16 @@ function directionalFeatures(prices) {
   return {returns,fastMean,mediumMean,slowMean,vol,efficiency,fastVol:sd(fast),mediumVol:sd(medium)};
 }
 function optionDirection(option) {
-  return ['Rise','Higher','Up','Call','Touch','Only Ups','Asian Rise','Reset Call'].includes(option) ? 1
-    : ['Fall','Lower','Down','Put','No Touch','Only Downs','Asian Fall','Reset Put'].includes(option) ? -1 : 0;
+  return ['Rise','Higher','Up','Call','Only Ups'].includes(option) ? 1
+    : ['Fall','Lower','Down','Put','Only Downs'].includes(option) ? -1 : 0;
+}
+function accumulatorStats(prices) {
+  const returns=prices.slice(1).map((v,i)=>v-prices[i]);
+  const recent=returns.slice(-50),baseline=returns.slice(-100,-50);
+  const volatility=sd(recent),baselineVolatility=sd(baseline);
+  const meanAbs=avg(recent.map(Math.abs));
+  const breachCount=recent.filter(v=>Math.abs(v)>Math.max(volatility*2,Number.EPSILON)).length;
+  return {volatility,baselineVolatility,meanAbs,breachCount,stability:1-Math.min(1,Math.abs(volatility-baselineVolatility)/Math.max(baselineVolatility,Number.EPSILON))};
 }
 
 /** Analysis Tool: breadth-first cross-market opportunity comparison. */
@@ -76,6 +84,7 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
       const gate=profileReady(profile); if(!gate.valid) continue;
       let evidence;
       if(profile.tradeType==='Digits') evidence=evaluateDigitEvent(prices,profile,market.pipSize);
+      else if(profile.tradeType==='Accumulators') evidence=accumulatorStats(prices);
       else {
         const f=directionalFeatures(prices),dir=optionDirection(profile.option);
         if(!dir) continue;
@@ -85,8 +94,10 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
       if(!evidence) continue;
       const raw=profile.tradeType==='Digits'
         ? 35+Math.min(30,evidence.drift*300)+Math.min(20,evidence.edge*200)
-        : 25+Math.max(0,evidence.aligned)*25+Math.max(0,evidence.trend)*20+
-          Math.min(20,evidence.efficiency*25)+Math.min(10,Math.abs(evidence.rangeExpansion-1)*10);
+        : profile.tradeType==='Accumulators'
+          ? 35+evidence.stability*30+Math.max(0,20-evidence.breachCount*4)+Math.max(0,10-evidence.meanAbs*1000)
+          : 25+Math.max(0,evidence.aligned)*25+Math.max(0,evidence.trend)*20+
+            Math.min(20,evidence.efficiency*25)+Math.min(10,Math.abs(evidence.rangeExpansion-1)*10);
       output.push(signal(TRADING_SYSTEMS.ANALYSIS_TOOL,market,profile,raw,
         'Cross-market breadth comparison; selects the strongest profile after contract eligibility checks.',evidence));
     }
@@ -99,6 +110,11 @@ export function evaluateAutomatedBot(market, profile) {
   const prices=finite(market?.prices);
   if(!market?.symbol||prices.length<120) return null;
   const gate=profileReady(profile); if(!gate.valid) return null;
+  if(profile.tradeType==='Accumulators'){
+    const e=accumulatorStats(prices);
+    const score=30+e.stability*35+Math.max(0,20-e.breachCount*4)+Math.max(0,15-e.meanAbs*1000);
+    return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,'Volatility-containment and range-survival accumulator model.',e);
+  }
   if(profile.tradeType==='Digits'){
     const e=evaluateDigitEvent(prices,profile,market.pipSize); if(!e)return null;
     const persistence=1-e.drift;
@@ -130,7 +146,10 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
     for(const profile of profiles||[]){
       const gate=profileReady(profile);if(!gate.valid)continue;
       let evidence,score;
-      if(profile.tradeType==='Digits'){
+      if(profile.tradeType==='Accumulators'){
+        evidence=accumulatorStats(prices);
+        score=25+evidence.stability*30+Math.max(0,20-evidence.breachCount*5)+Math.max(0,15-evidence.meanAbs*1000);
+      }else if(profile.tradeType==='Digits'){
         evidence=evaluateDigitEvent(prices,profile,market.pipSize);if(!evidence)continue;
         score=eventScore+Math.min(20,evidence.drift*150);
       }else{
@@ -151,6 +170,11 @@ export function evaluateDennyBots(market, profile) {
   const prices=finite(market?.prices);
   if(!market?.symbol||prices.length<60)return null;
   const gate=profileReady(profile);if(!gate.valid)return null;
+  if(profile.tradeType==='Accumulators'){
+    const e=accumulatorStats(prices);
+    const score=35+e.stability*30+Math.max(0,20-e.breachCount*4)+Math.max(0,15-e.meanAbs*1000);
+    return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Selected-market accumulator range-survival and volatility-stability model.',e);
+  }
   if(profile.tradeType==='Digits'){
     const e=evaluateDigitEvent(prices,profile,market.pipSize);if(!e)return null;
     const consistency=1-Math.min(1,e.drift);
