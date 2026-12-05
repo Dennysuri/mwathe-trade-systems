@@ -40,6 +40,12 @@ const profileReady = profile => {
   const contract = resolveDerivContractProfile(profile);
   return contract.supported ? { valid:true, contract } : { valid:false, contract };
 };
+const expiryEpochForProfile = profile => {
+  if(Number.isFinite(Number(profile.expiryEpoch))&&Number(profile.expiryEpoch)>Date.now()/1000)return Number(profile.expiryEpoch);
+  const seconds={Seconds:1,Minutes:60,Hours:3600,Days:86400}[profile.timeframeUnit];
+  return profile.tradeType==='Vanillas'&&seconds&&Number(profile.duration)>0
+    ? Math.floor(Date.now()/1000)+Number(profile.duration)*seconds : undefined;
+};
 const signal = (systemId, market, profile, score, rationale, features) => {
   const contract = resolveDerivContractProfile(profile);
   const adjustment=learningAdjustment(profile.learning,systemId);
@@ -49,6 +55,7 @@ const signal = (systemId, market, profile, score, rationale, features) => {
   option:profile.option, predictedDigit:profile.predictedDigit,
   barrier:profile.barrier, barrier2:profile.barrier2,
   duration:Number(profile.duration), timeframeUnit:profile.timeframeUnit || 'Ticks',
+  expiryEpoch:expiryEpochForProfile(profile),
   entryPoint:Number(market.prices.at(-1)), createdAt:Date.now(),
   setupScore:clampScore(score+adjustment), learningAdjustment:adjustment,
   learningTrades:Number(profile.learning?.trades)||0,
@@ -122,6 +129,37 @@ function turboImpulseStats(prices,option) {
   return {fastAligned,mediumAligned,acceleration,volatilityRatio,fastMean,mediumMean,slowMean};
 }
 
+/** Expiry-aware vanilla model: requires recent live tick cadence and enough historical terminal windows. */
+function vanillaExpiryStats(prices,profile,tickTimes=[]) {
+  const expiryEpoch=expiryEpochForProfile(profile);
+  const times=finite(tickTimes).slice(-100);
+  if(!expiryEpoch||times.length<20)return null;
+  const intervals=times.slice(1).map((value,index)=>value-times[index]).filter(value=>value>0&&value<=60000);
+  if(intervals.length<15)return null;
+  const sorted=[...intervals].sort((a,b)=>a-b);
+  const tickIntervalMs=sorted[Math.floor(sorted.length/2)];
+  const remainingMs=expiryEpoch*1000-Date.now();
+  if(remainingMs<=0)return null;
+  const horizonTicks=Math.ceil(remainingMs/tickIntervalMs);
+  if(!Number.isInteger(horizonTicks)||horizonTicks<1||horizonTicks>120)return null;
+  const direction=optionDirection(profile.option);
+  if(!direction)return null;
+  const startAt=Math.max(0,prices.length-500),outcomes=[];
+  for(let i=startAt;i+horizonTicks<prices.length;i++){
+    const movement=(prices[i+horizonTicks]-prices[i])*direction;
+    outcomes.push(movement>0);
+  }
+  if(outcomes.length<50)return null;
+  const wins=outcomes.filter(Boolean).length;
+  const returns=prices.slice(1).map((value,index)=>value-prices[index]);
+  const recentAligned=returns.slice(-30).filter(value=>Math.sign(value)===direction).length/Math.min(30,returns.length);
+  return {
+    expiryEpoch,horizonTicks,tickIntervalMs,observations:outcomes.length,
+    terminalWinRate:wins/outcomes.length,wilsonLower:wilsonLowerBound(wins,outcomes.length),
+    recentAligned,averageDirectionalMove:avg(prices.slice(horizonTicks).map((value,index)=>(value-prices[index])*direction))
+  };
+}
+
 function deriveTouchBarrier(prices) {
   const recent=prices.slice(-21),moves=recent.slice(1).map((v,i)=>v-recent[i]);
   const distance=avg(moves.map(Math.abs))*3;
@@ -189,7 +227,7 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
       else if(profile.tradeType==='Touch & No Touch') evidence=touchPathStats(prices,profile);
       else if(profile.tradeType==='Multipliers') evidence=multiplierStats(prices,profile.option);
       else if(profile.tradeType==='Turbos') evidence=turboImpulseStats(prices,profile.option);
-      else if(profile.tradeType==='Vanillas') continue;
+      else if(profile.tradeType==='Vanillas') evidence=vanillaExpiryStats(prices,profile,market.tickTimes);
       else {
         const f=directionalFeatures(prices),dir=optionDirection(profile.option);
         if(!dir) continue;
@@ -207,6 +245,8 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
             ? 25+evidence.alignedShare*35+Math.min(20,evidence.rewardRisk*5)+Math.max(0,20-Math.abs(evidence.volatilityRatio-1)*20)
           : profile.tradeType==='Turbos'
             ? 25+evidence.fastAligned*25+evidence.mediumAligned*20+Math.max(0,evidence.acceleration*100)+Math.max(0,10-Math.abs(evidence.volatilityRatio-1)*10)
+          : profile.tradeType==='Vanillas'
+            ? 25+Math.min(55,evidence.wilsonLower*65)+Math.min(15,evidence.observations/20)
             : 25+Math.max(0,evidence.aligned)*25+Math.max(0,evidence.trend)*20+
               Math.min(20,evidence.efficiency*25)+Math.min(10,Math.abs(evidence.rangeExpansion-1)*10);
       output.push(signal(TRADING_SYSTEMS.ANALYSIS_TOOL,market,profile,raw,
@@ -235,7 +275,11 @@ export function evaluateAutomatedBot(market, profile) {
     const score=20+e.fastAligned*30+e.mediumAligned*25+Math.max(0,e.acceleration*100)+Math.max(0,10-Math.abs(e.volatilityRatio-1)*10);
     return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,'Turbo-specific short-horizon impulse and medium-horizon confirmation model.',e);
   }
-  if(profile.tradeType==='Vanillas')return null;
+  if(profile.tradeType==='Vanillas'){
+    const e=vanillaExpiryStats(prices,profile,market.tickTimes);if(!e)return null;
+    const score=25+Math.min(55,e.wilsonLower*70)+Math.min(15,e.observations/20)+e.recentAligned*5;
+    return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,'Vanilla expiry model estimates terminal direction using observed tick cadence and rolling expiry windows.',e);
+  }
   if(profile.tradeType==='Touch & No Touch'){
     const e=touchPathStats(prices,profile);if(!e)return null;
     const score=25+Math.min(55,e.wilsonLower*70)+Math.min(15,e.observations/20);
@@ -274,15 +318,16 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
     const shock=f.fastVol/Math.max(f.mediumVol,Number.EPSILON);
     const shift=Math.abs(f.fastMean-f.slowMean)/Math.max(f.vol,Number.EPSILON);
     const eventScore=Math.min(40,Math.abs(shock-1)*22)+Math.min(30,shift*12)+Math.min(20,f.efficiency*20);
-    if(eventScore<12 && !(profiles||[]).some(profile=>profile.tradeType==='Accumulators'))continue;
+    if(eventScore<12 && !(profiles||[]).some(profile=>['Accumulators','Vanillas'].includes(profile.tradeType)))continue;
     for(const profile of profiles||[]){
       const effectiveProfile={
         ...profile,
         learning:profile.learningBySymbol?.[market.symbol]||profile.learning||null,
-        ...(profile.tradeType==='Touch & No Touch'&&!profile.barrier?{barrier:deriveTouchBarrier(prices)}:{}),
+        ...(profile.timingBySymbol?.[market.symbol]||{}),
+        ...(profile.tradeType==='Touch & No Touch'&&!profile.barrier?{barrier:deriveTouchBarrier(prices)}:{}) ,
         ...(profile.subTradeType==='Higher/Lower'&&!profile.barrier?{barrier:deriveDirectionalBarrier(prices,profile.option)}:{})
       };
-      if(eventScore<12&&effectiveProfile.tradeType!=='Accumulators')continue;
+      if(eventScore<12&&!['Accumulators','Vanillas'].includes(effectiveProfile.tradeType))continue;
       const gate=profileReady(effectiveProfile);if(!gate.valid)continue;
       let evidence,score;
       if(effectiveProfile.tradeType==='Multipliers'){
@@ -292,7 +337,8 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
         evidence=turboImpulseStats(prices,effectiveProfile.option);if(!evidence)continue;
         score=eventScore+evidence.fastAligned*25+evidence.mediumAligned*15+Math.max(0,evidence.acceleration*80);
       }else if(effectiveProfile.tradeType==='Vanillas'){
-        continue;
+        evidence=vanillaExpiryStats(prices,effectiveProfile,market.tickTimes);if(!evidence)continue;
+        score=eventScore+Math.min(45,evidence.wilsonLower*55)+Math.min(15,evidence.observations/20);
       }else if(effectiveProfile.tradeType==='Touch & No Touch'){
         evidence=touchPathStats(prices,effectiveProfile);if(!evidence)continue;
         score=eventScore+Math.min(45,evidence.wilsonLower*55)+Math.min(15,evidence.observations/20);
@@ -334,7 +380,11 @@ export function evaluateDennyBots(market, profile) {
     const score=20+e.fastAligned*30+e.mediumAligned*25+Math.max(0,e.acceleration*100)+Math.max(0,10-Math.abs(e.volatilityRatio-1)*10);
     return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Denny Bots turbo model evaluates impulse strength and reversal risk on the selected market.',e);
   }
-  if(profile.tradeType==='Vanillas')return null;
+  if(profile.tradeType==='Vanillas'){
+    const e=vanillaExpiryStats(prices,profile,market.tickTimes);if(!e)return null;
+    const score=30+Math.min(50,e.wilsonLower*60)+Math.min(15,e.observations/20)+e.recentAligned*5;
+    return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Denny Bots vanilla expiry model uses selected-market tick cadence and terminal-direction windows.',e);
+  }
   if(profile.tradeType==='Touch & No Touch'){
     const e=touchPathStats(prices,profile);if(!e)return null;
     const score=30+Math.min(50,e.wilsonLower*60)+Math.min(15,e.observations/20);
