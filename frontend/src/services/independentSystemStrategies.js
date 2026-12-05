@@ -317,7 +317,9 @@ export function evaluateDennyBots(market, profile) {
   const prices=finite(market?.prices);
   if(!market?.symbol||prices.length<60)return null;
   profile=profile.tradeType==='Touch & No Touch'&&!profile.barrier
-    ? {...profile,barrier:deriveTouchBarrier(prices)} : profile;
+    ? {...profile,barrier:deriveTouchBarrier(prices)}
+    : profile.subTradeType==='Higher/Lower'&&!profile.barrier
+      ? {...profile,barrier:deriveDirectionalBarrier(prices,profile.option)} : profile;
   const gate=profileReady(profile);if(!gate.valid)return null;
   if(profile.tradeType==='Multipliers'){
     const e=multiplierStats(prices,profile.option);if(!e)return null;
