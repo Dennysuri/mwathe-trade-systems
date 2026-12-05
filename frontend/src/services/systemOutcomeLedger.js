@@ -82,3 +82,13 @@ export function recordSystemOutcome({ systemId, accountId, profile, outcome } = 
     return { inserted:false, reason:'LEARNING_RECORD_FAILED', error:error?.message || String(error) };
   }
 }
+
+/** Read only the history owned by one system/account. */
+export function summarizeSystemOutcomes({ systemId, accountId, profile } = {}) {
+  try {
+    if (!accountId || !profile) return null;
+    return createSystemOutcomeLedger({ systemId, accountId }).summarize(profile);
+  } catch {
+    return null;
+  }
+}
