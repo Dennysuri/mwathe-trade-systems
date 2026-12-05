@@ -197,6 +197,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
             symbol, name:VOLATILITY_MARKETS.find(([,marketSymbol])=>marketSymbol===symbol)?.[0]||symbol,
             prices:window?.values||[],
             livePrices:window ? window.values.filter((_,index)=>window.source[index]==='live') : [],
+            tickTimes:window?.liveTimes||[],
             lastLiveAt:window?.lastLiveAt||0,
             liveTicks:window?.liveTicks||0
           }
