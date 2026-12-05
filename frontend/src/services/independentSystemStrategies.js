@@ -94,6 +94,34 @@ function accumulatorStats(prices) {
   return {volatility,baselineVolatility,meanAbs,breachCount,stability:1-Math.min(1,Math.abs(volatility-baselineVolatility)/Math.max(baselineVolatility,Number.EPSILON))};
 }
 
+function multiplierStats(prices,option) {
+  const direction=optionDirection(option);
+  if(!direction)return null;
+  const returns=prices.slice(1).slice(-80),signed=returns.map(value=>value*direction);
+  const favorable=signed.filter(value=>value>0).reduce((sum,value)=>sum+value,0);
+  const adverse=signed.filter(value=>value<0).reduce((sum,value)=>sum-value,0);
+  const alignedShare=signed.filter(value=>value>0).length/Math.max(1,signed.length);
+  let worstAdverse=0,run=0;
+  for(const value of signed){run=Math.min(0,run+value);worstAdverse=Math.min(worstAdverse,run);}
+  const fastVol=sd(returns.slice(-15)),slowVol=sd(returns);
+  return {alignedShare,favorable,adverse,rewardRisk:favorable/Math.max(adverse,Number.EPSILON),
+    worstAdverseExcursion:Math.abs(worstAdverse),volatilityRatio:fastVol/Math.max(slowVol,Number.EPSILON),
+    direction:direction>0?'up':'down'};
+}
+
+function turboImpulseStats(prices,option) {
+  const direction=optionDirection(option);
+  if(!direction)return null;
+  const returns=prices.slice(1).map((value,index)=>value-prices[index]);
+  const fast=returns.slice(-5),medium=returns.slice(-15),slow=returns.slice(-40);
+  const fastMean=avg(fast),mediumMean=avg(medium),slowMean=avg(slow);
+  const fastAligned=fast.filter(value=>Math.sign(value)===direction).length/Math.max(1,fast.length);
+  const mediumAligned=medium.filter(value=>Math.sign(value)===direction).length/Math.max(1,medium.length);
+  const acceleration=(fastMean-mediumMean)*direction;
+  const volatilityRatio=sd(fast)/Math.max(sd(slow),Number.EPSILON);
+  return {fastAligned,mediumAligned,acceleration,volatilityRatio,fastMean,mediumMean,slowMean};
+}
+
 function deriveTouchBarrier(prices) {
   const recent=prices.slice(-21),moves=recent.slice(1).map((v,i)=>v-recent[i]);
   const distance=avg(moves.map(Math.abs))*3;
@@ -147,6 +175,9 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
       if(profile.tradeType==='Digits') evidence=evaluateDigitEvent(prices,profile,market.pipSize);
       else if(profile.tradeType==='Accumulators') evidence=accumulatorStats(prices);
       else if(profile.tradeType==='Touch & No Touch') evidence=touchPathStats(prices,profile);
+      else if(profile.tradeType==='Multipliers') evidence=multiplierStats(prices,profile.option);
+      else if(profile.tradeType==='Turbos') evidence=turboImpulseStats(prices,profile.option);
+      else if(profile.tradeType==='Vanillas') continue;
       else {
         const f=directionalFeatures(prices),dir=optionDirection(profile.option);
         if(!dir) continue;
@@ -160,6 +191,10 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
           ? 35+evidence.stability*30+Math.max(0,20-evidence.breachCount*4)+Math.max(0,10-evidence.meanAbs*1000)
           : profile.tradeType==='Touch & No Touch'
             ? 25+Math.min(55,evidence.wilsonLower*70)+Math.min(15,evidence.observations/20)
+          : profile.tradeType==='Multipliers'
+            ? 25+evidence.alignedShare*35+Math.min(20,evidence.rewardRisk*5)+Math.max(0,20-Math.abs(evidence.volatilityRatio-1)*20)
+          : profile.tradeType==='Turbos'
+            ? 25+evidence.fastAligned*25+evidence.mediumAligned*20+Math.max(0,evidence.acceleration*100)+Math.max(0,10-Math.abs(evidence.volatilityRatio-1)*10)
             : 25+Math.max(0,evidence.aligned)*25+Math.max(0,evidence.trend)*20+
               Math.min(20,evidence.efficiency*25)+Math.min(10,Math.abs(evidence.rangeExpansion-1)*10);
       output.push(signal(TRADING_SYSTEMS.ANALYSIS_TOOL,market,profile,raw,
@@ -176,6 +211,28 @@ export function evaluateAutomatedBot(market, profile) {
   profile=profile.tradeType==='Touch & No Touch'&&!profile.barrier
     ? {...profile,barrier:deriveTouchBarrier(prices)} : profile;
   const gate=profileReady(profile); if(!gate.valid) return null;
+  if(profile.tradeType==='Multipliers'){
+    const e=multiplierStats(prices,profile.option);if(!e)return null;
+    const score=25+e.alignedShare*35+Math.min(20,e.rewardRisk*5)+Math.max(0,20-Math.abs(e.volatilityRatio-1)*20);
+    return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,'Multiplier-specific directional persistence, adverse-excursion and volatility-risk model.',e);
+  }
+  if(profile.tradeType==='Turbos'){
+    const e=turboImpulseStats(prices,profile.option);if(!e)return null;
+    const score=20+e.fastAligned*30+e.mediumAligned*25+Math.max(0,e.acceleration*100)+Math.max(0,10-Math.abs(e.volatilityRatio-1)*10);
+    return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,'Turbo-specific short-horizon impulse and medium-horizon confirmation model.',e);
+  }
+  if(profile.tradeType==='Vanillas')return null;
+  if(profile.tradeType==='Multipliers'){
+    const e=multiplierStats(prices,profile.option);if(!e)return null;
+    const score=25+e.alignedShare*35+Math.min(20,e.rewardRisk*5)+Math.max(0,20-Math.abs(e.volatilityRatio-1)*20);
+    return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Denny Bots multiplier model weighs selected-market direction, adverse excursion and volatility risk.',e);
+  }
+  if(profile.tradeType==='Turbos'){
+    const e=turboImpulseStats(prices,profile.option);if(!e)return null;
+    const score=20+e.fastAligned*30+e.mediumAligned*25+Math.max(0,e.acceleration*100)+Math.max(0,10-Math.abs(e.volatilityRatio-1)*10);
+    return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Denny Bots turbo model evaluates impulse strength and reversal risk on the selected market.',e);
+  }
+  if(profile.tradeType==='Vanillas')return null;
   if(profile.tradeType==='Touch & No Touch'){
     const e=touchPathStats(prices,profile);if(!e)return null;
     const score=25+Math.min(55,e.wilsonLower*70)+Math.min(15,e.observations/20);
@@ -223,7 +280,15 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
       };
       const gate=profileReady(effectiveProfile);if(!gate.valid)continue;
       let evidence,score;
-      if(effectiveProfile.tradeType==='Touch & No Touch'){
+      if(effectiveProfile.tradeType==='Multipliers'){
+        evidence=multiplierStats(prices,effectiveProfile.option);if(!evidence)continue;
+        score=eventScore+evidence.alignedShare*25+Math.min(20,evidence.rewardRisk*4);
+      }else if(effectiveProfile.tradeType==='Turbos'){
+        evidence=turboImpulseStats(prices,effectiveProfile.option);if(!evidence)continue;
+        score=eventScore+evidence.fastAligned*25+evidence.mediumAligned*15+Math.max(0,evidence.acceleration*80);
+      }else if(effectiveProfile.tradeType==='Vanillas'){
+        continue;
+      }else if(effectiveProfile.tradeType==='Touch & No Touch'){
         evidence=touchPathStats(prices,effectiveProfile);if(!evidence)continue;
         score=eventScore+Math.min(45,evidence.wilsonLower*55)+Math.min(15,evidence.observations/20);
       }else if(profile.tradeType==='Accumulators'){
