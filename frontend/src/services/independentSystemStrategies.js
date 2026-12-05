@@ -280,6 +280,7 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
         ...(profile.tradeType==='Touch & No Touch'&&!profile.barrier?{barrier:deriveTouchBarrier(prices)}:{}),
         ...(profile.subTradeType==='Higher/Lower'&&!profile.barrier?{barrier:deriveDirectionalBarrier(prices,profile.option)}:{})
       };
+      if(eventScore<12&&effectiveProfile.tradeType!=='Accumulators')continue;
       const gate=profileReady(effectiveProfile);if(!gate.valid)continue;
       let evidence,score;
       if(effectiveProfile.tradeType==='Multipliers'){
