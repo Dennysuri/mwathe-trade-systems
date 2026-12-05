@@ -38,6 +38,9 @@ test('proposal validation requires a fresh quote with a real proposal ID and pos
   assert.equal(result.breakEvenProbability, 1 / 1.9);
   assert.equal(validateProposalQuote(proposal, { receivedAt: 1000, now: 7000 }).reason, 'STALE_PROPOSAL');
   assert.equal(validateProposalQuote(proposal, { receivedAt: 10000, now: 11000, expectedSymbol: 'R_100' }).reason, 'PROPOSAL_SYMBOL_MISMATCH');
+  assert.equal(validateProposalQuote({ id:'p', ask_price:1, payout:2 }, { receivedAt:10000, now:11000, expectedSymbol:'R_10' }).reason, 'PROPOSAL_SYMBOL_UNVERIFIED');
+  const wrapped = validateProposalQuote({ proposal: { id:'p2', ask_price:1, payout:2 }, echo_req: { underlying_symbol:'R_10', contract_type:'DIGITOVER' } }, { receivedAt:10000, now:11000, expectedSymbol:'R_10', expectedContractType:'DIGITOVER' });
+  assert.equal(wrapped.valid, true);
 });
 
 test('proposal errors, absent IDs and invalid payout fail closed', () => {
