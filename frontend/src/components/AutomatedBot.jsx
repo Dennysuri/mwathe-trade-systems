@@ -7,6 +7,8 @@ import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
 import { validateProposalQuote } from '../services/derivContractValidation.js'
 import { rankLiveStrategyUniverse } from '../services/strategyUniverse'
 import { evaluateAutomatedBot } from '../services/independentSystemStrategies.js'
+import { recordSystemOutcome } from '../services/systemOutcomeLedger.js'
+import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 import { getForwardContractCalibration, recordContractOutcome } from '../services/contractOutcomeIntelligence'
 import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
@@ -623,6 +625,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         cycleErrorRef.current = { message: '', count: 0 }
         recordContractOutcome(signal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Automated Bot', accountType, quote: proposalRes.proposal })
         recordAdaptiveOutcome(signal, { profit, stake: currentStakeRef.current, score: currentTarget.score, bot: 'Automated Bot' })
+        recordSystemOutcome({ systemId: TRADING_SYSTEMS.AUTOMATED_BOT, accountId, profile: signal, outcome: { contractId: contractResult.contract_id, profit, stake: currentStakeRef.current, askPrice: proposalRes.proposal.ask_price, payout: proposalRes.proposal.payout, settledAt: Date.now() } })
         
         
         totalTradesRef.current += 1
