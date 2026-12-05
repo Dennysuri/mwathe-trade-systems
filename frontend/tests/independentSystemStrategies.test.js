@@ -50,6 +50,11 @@ test('Denny Bots evaluates only its supplied market and rejects incomplete contr
   assert.equal(valid.symbol,'R_75');
 });
 
+test('Denny Bots rejects seeded history without a fresh live tick timestamp',()=>{
+  assert.equal(evaluateDennyBots({...market(),lastLiveAt:Date.now()-10000},profile),null);
+  assert.equal(evaluateDennyBots({...market(),lastLiveAt:0},profile),null);
+});
+
 test('digit contracts retain complementary event definitions rather than duplicating a win claim',()=>{
   const over=resolveDerivContractProfile({tradeType:'Digits',subTradeType:'Over/Under',option:'Over',barrier:'5'});
   const under=resolveDerivContractProfile({tradeType:'Digits',subTradeType:'Over/Under',option:'Under',barrier:'5'});
