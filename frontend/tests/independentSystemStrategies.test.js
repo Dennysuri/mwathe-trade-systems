@@ -58,9 +58,13 @@ test('Vanillas use observed live tick cadence and a real expiry horizon',()=>{
   const analysis=evaluateAnalysisTool([marketWithCadence],[vanilla]);
   const automated=evaluateAutomatedBot(marketWithCadence,vanilla);
   const denny=evaluateDennyBots(marketWithCadence,vanilla);
+  const autod=evaluateAutoDAI([marketWithCadence],[{...vanilla,timingBySymbol:{
+    R_10:{duration:10,timeframeUnit:'Seconds',expiryEpoch:Math.floor(Date.now()/1000)+10}
+  }}],{minObservations:80});
   assert.ok(analysis.length>0);
   assert.ok(automated);
   assert.ok(denny);
+  assert.ok(autod.length>0);
   assert.ok(automated.expiryEpoch>Date.now()/1000);
   assert.ok(automated.features.horizonTicks>=1);
   assert.ok(automated.features.observations>=50);
