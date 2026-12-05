@@ -1,0 +1,180 @@
+/**
+ * Four intentionally separate decision engines.
+ *
+ * They share only input shapes and the contract-profile registry. No engine
+ * imports another engine's evaluator, score, state, or learning history.
+ * setupScore is a relative ranking index, never a win probability.
+ */
+import { resolveDerivContractProfile } from './contractProfileRegistry.js';
+import { TRADING_SYSTEMS, assertTradingSystem } from './systemIntelligenceBoundary.js';
+
+const finite = values => (values || []).map(Number).filter(Number.isFinite);
+const lastDigit = (value, pipSize) => {
+  const p = Number(pipSize);
+  const formatted = Number.isInteger(p) && p >= 0 && p <= 10 ? Number(value).toFixed(p) : String(value);
+  const decimals = formatted.includes('.') ? formatted.split('.').at(-1) : '';
+  return Number((decimals || formatted).slice(-1));
+};
+const avg = values => values.length ? values.reduce((a,b)=>a+b,0)/values.length : 0;
+const sd = values => {
+  if (values.length < 2) return 0;
+  const m=avg(values);
+  return Math.sqrt(values.reduce((s,v)=>s+(v-m)**2,0)/(values.length-1));
+};
+const clampScore = value => Math.max(0,Math.min(100,Math.round(value)));
+const profileReady = profile => {
+  const contract = resolveDerivContractProfile(profile);
+  return contract.supported ? { valid:true, contract } : { valid:false, contract };
+};
+const signal = (systemId, market, profile, score, rationale, features) => ({
+  systemId, symbol:market.symbol, marketName:market.name || market.symbol,
+  tradeType:profile.tradeType, subTradeType:profile.subTradeType || '',
+  option:profile.option, predictedDigit:profile.predictedDigit,
+  barrier:profile.barrier, barrier2:profile.barrier2,
+  duration:Number(profile.duration), timeframeUnit:profile.timeframeUnit || 'Ticks',
+  entryPoint:Number(market.prices.at(-1)), createdAt:Date.now(),
+  setupScore:clampScore(score), scoreMeaning:'relative setup ranking; not win probability',
+  rationale, features
+});
+
+function evaluateDigitEvent(prices, profile, pipSize) {
+  const digits=prices.map(v=>lastDigit(v,pipSize)).filter(d=>Number.isInteger(d)&&d>=0&&d<=9);
+  if (digits.length<60) return null;
+  const target=Number(profile.predictedDigit);
+  const predicate=d=>profile.subTradeType==='Over/Under'
+    ? (profile.option==='Over'?d>target:d<target)
+    : profile.subTradeType==='Matches/Differs'
+      ? (profile.option==='Matches'?d===target:d!==target)
+      : profile.option==='Even'?d%2===0:d%2===1;
+  const recent=digits.slice(-40), prior=digits.slice(-120,-40);
+  const p=recent.filter(predicate).length/recent.length;
+  const priorP=prior.length?prior.filter(predicate).length/prior.length:p;
+  const drift=Math.abs(p-priorP);
+  const edge=Math.abs(p-priorP);
+  return { observations:digits.length, recentRate:p, priorRate:priorP, drift, edge, latestDigit:digits.at(-1) };
+}
+function directionalFeatures(prices) {
+  const returns=prices.slice(1).map((v,i)=>v-prices[i]);
+  const fast=returns.slice(-12), medium=returns.slice(-36), slow=returns.slice(-100);
+  const fastMean=avg(fast), mediumMean=avg(medium), slowMean=avg(slow);
+  const vol=sd(slow), efficiency=Math.abs(prices.at(-1)-prices[Math.max(0,prices.length-25)])/
+    Math.max(returns.slice(-24).reduce((s,v)=>s+Math.abs(v),0),Number.EPSILON);
+  return {returns,fastMean,mediumMean,slowMean,vol,efficiency,fastVol:sd(fast),mediumVol:sd(medium)};
+}
+function optionDirection(option) {
+  return ['Rise','Higher','Up','Call','Touch','Only Ups','Asian Rise','Reset Call'].includes(option) ? 1
+    : ['Fall','Lower','Down','Put','No Touch','Only Downs','Asian Fall','Reset Put'].includes(option) ? -1 : 0;
+}
+
+/** Analysis Tool: breadth-first cross-market opportunity comparison. */
+export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } = {}) {
+  const output=[];
+  for (const market of markets || []) {
+    const prices=finite(market.prices);
+    if (!market.symbol || prices.length<minObservations || !market.lastLiveAt || Date.now()-market.lastLiveAt>5000) continue;
+    for (const profile of profiles || []) {
+      const gate=profileReady(profile); if(!gate.valid) continue;
+      let evidence;
+      if(profile.tradeType==='Digits') evidence=evaluateDigitEvent(prices,profile,market.pipSize);
+      else {
+        const f=directionalFeatures(prices),dir=optionDirection(profile.option);
+        if(!dir) continue;
+        const aligned=Math.sign(f.fastMean)*dir, trend=Math.sign(f.mediumMean)*dir;
+        evidence={...f,aligned,trend,rangeExpansion:f.fastVol/Math.max(f.mediumVol,Number.EPSILON)};
+      }
+      if(!evidence) continue;
+      const raw=profile.tradeType==='Digits'
+        ? 35+Math.min(30,evidence.drift*300)+Math.min(20,evidence.edge*200)
+        : 25+Math.max(0,evidence.aligned)*25+Math.max(0,evidence.trend)*20+
+          Math.min(20,evidence.efficiency*25)+Math.min(10,Math.abs(evidence.rangeExpansion-1)*10);
+      output.push(signal(TRADING_SYSTEMS.ANALYSIS_TOOL,market,profile,raw,
+        'Cross-market breadth comparison; selects the strongest profile after contract eligibility checks.',evidence));
+    }
+  }
+  return output.sort((a,b)=>b.setupScore-a.setupScore);
+}
+
+/** Automated Bot: trend continuation with efficiency and volatility-regime gating. */
+export function evaluateAutomatedBot(market, profile) {
+  const prices=finite(market?.prices);
+  if(!market?.symbol||prices.length<120) return null;
+  const gate=profileReady(profile); if(!gate.valid) return null;
+  if(profile.tradeType==='Digits'){
+    const e=evaluateDigitEvent(prices,profile,market.pipSize); if(!e)return null;
+    const persistence=1-e.drift;
+    const score=30+Math.min(35,persistence*35)+Math.min(20,e.observations/10);
+    return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,
+      'Automated Bot digit-distribution persistence model.',e);
+  }
+  const f=directionalFeatures(prices),dir=optionDirection(profile.option);
+  if(!dir)return null;
+  const aligned=Math.sign(f.fastMean)*dir, medium=Math.sign(f.mediumMean)*dir;
+  const volatilityStable=f.fastVol/Math.max(f.mediumVol,Number.EPSILON);
+  const score=25+Math.max(0,aligned)*25+Math.max(0,medium)*25+
+    Math.min(20,f.efficiency*20)+Math.max(0,10-Math.abs(volatilityStable-1)*20);
+  return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,
+    'Trend-continuation engine requiring aligned short/medium horizons and stable volatility.',f);
+}
+
+/** AutoD AI: opportunity-first shock/regime-change discovery across all markets. */
+export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {}) {
+  const candidates=[];
+  for(const market of markets||[]){
+    const prices=finite(market.prices);
+    if(!market.symbol||prices.length<minObservations||!market.lastLiveAt||Date.now()-market.lastLiveAt>5000)continue;
+    const f=directionalFeatures(prices);
+    const shock=f.fastVol/Math.max(f.mediumVol,Number.EPSILON);
+    const shift=Math.abs(f.fastMean-f.slowMean)/Math.max(f.vol,Number.EPSILON);
+    const eventScore=Math.min(40,Math.abs(shock-1)*22)+Math.min(30,shift*12)+Math.min(20,f.efficiency*20);
+    if(eventScore<12)continue;
+    for(const profile of profiles||[]){
+      const gate=profileReady(profile);if(!gate.valid)continue;
+      let evidence,score;
+      if(profile.tradeType==='Digits'){
+        evidence=evaluateDigitEvent(prices,profile,market.pipSize);if(!evidence)continue;
+        score=eventScore+Math.min(20,evidence.drift*150);
+      }else{
+        const dir=optionDirection(profile.option);if(!dir)continue;
+        const regimeDirection=Math.sign(f.fastMean-f.slowMean);
+        evidence={...f,shock,shift,regimeDirection,aligned:regimeDirection*dir};
+        score=eventScore+Math.max(0,evidence.aligned)*15;
+      }
+      candidates.push(signal(TRADING_SYSTEMS.AUTOD_AI,market,profile,score,
+        'Opportunity-first regime-shift detector; market identity is attached only after the event is detected.',evidence));
+    }
+  }
+  return candidates.sort((a,b)=>b.setupScore-a.setupScore);
+}
+
+/** Denny Bots: selected-market contract-fit and entry-shape evaluation. */
+export function evaluateDennyBots(market, profile) {
+  const prices=finite(market?.prices);
+  if(!market?.symbol||prices.length<60)return null;
+  const gate=profileReady(profile);if(!gate.valid)return null;
+  if(profile.tradeType==='Digits'){
+    const e=evaluateDigitEvent(prices,profile,market.pipSize);if(!e)return null;
+    const consistency=1-Math.min(1,e.drift);
+    const score=35+consistency*30+Math.min(20,e.observations/15);
+    return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,
+      'Denny Bots selected-market contract-fit and digit-pattern consistency model.',e);
+  }
+  const recent=prices.slice(-30),prior=prices.slice(-60,-30);
+  const recentRange=Math.max(...recent)-Math.min(...recent);
+  const priorRange=prior.length?Math.max(...prior)-Math.min(...prior):recentRange;
+  const slope=recent.at(-1)-recent[0],dir=optionDirection(profile.option);
+  const alignment=dir?Math.sign(slope)*dir:0;
+  const stability=1-Math.min(1,Math.abs(recentRange-priorRange)/Math.max(priorRange,Number.EPSILON));
+  const distance=profile.barrier?Math.abs(Number(profile.barrier)-prices.at(-1)):null;
+  const evidence={slope,recentRange,priorRange,alignment,stability,barrierDistance:Number.isFinite(distance)?distance:null};
+  const score=30+Math.max(0,alignment)*30+stability*25+(Number.isFinite(distance)?Math.min(15,distance/Math.max(recentRange,Number.EPSILON)*5):10);
+  return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,
+    'Selected-market contract-fit model using local range stability and barrier geometry.',evidence);
+}
+
+export function evaluateIndependentSystem(systemId, input) {
+  assertTradingSystem(systemId);
+  if(systemId===TRADING_SYSTEMS.ANALYSIS_TOOL)return evaluateAnalysisTool(input.markets,input.profiles,input.options);
+  if(systemId===TRADING_SYSTEMS.AUTOMATED_BOT)return evaluateAutomatedBot(input.market,input.profile);
+  if(systemId===TRADING_SYSTEMS.AUTOD_AI)return evaluateAutoDAI(input.markets,input.profiles,input.options);
+  return evaluateDennyBots(input.market,input.profile);
+}
