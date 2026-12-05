@@ -329,6 +329,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
       const opportunityMarkets=MARKET_SYMBOLS.map(symbol=>({
         symbol,name:MARKET_LABEL_BY_SYMBOL[symbol]||symbol,
         prices:tickHistoryRef.current[symbol]||[],
+        tickTimes:liveTickTimesRef.current[symbol]||[],
         lastLiveAt:lastLiveTickAtRef.current[symbol]||0,
         liveTicks:(tickHistoryRef.current[symbol]||[]).length
       }))
