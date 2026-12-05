@@ -22,12 +22,27 @@ const sd = values => {
   return Math.sqrt(values.reduce((s,v)=>s+(v-m)**2,0)/(values.length-1));
 };
 const clampScore = value => Math.max(0,Math.min(100,Math.round(value)));
+const learningAdjustment = (history, systemId) => {
+  if (!history || Number(history.trades) < 20) return 0;
+  const recentRate = Number(history.recentTrades) >= 20
+    ? Number(history.recentWinRate) : Number(history.winRate);
+  const lower = Number(history.lowerBound);
+  if (!Number.isFinite(recentRate)) return 0;
+  if (systemId===TRADING_SYSTEMS.ANALYSIS_TOOL)
+    return lower>0.55?8:recentRate<0.5?-8:0;
+  if (systemId===TRADING_SYSTEMS.AUTOMATED_BOT)
+    return recentRate>=0.65?8:recentRate<0.5?-10:0;
+  if (systemId===TRADING_SYSTEMS.AUTOD_AI)
+    return lower>0.5?7:recentRate<0.5?-8:0;
+  return recentRate>=0.6?6:recentRate<0.5?-8:0;
+};
 const profileReady = profile => {
   const contract = resolveDerivContractProfile(profile);
   return contract.supported ? { valid:true, contract } : { valid:false, contract };
 };
 const signal = (systemId, market, profile, score, rationale, features) => {
   const contract = resolveDerivContractProfile(profile);
+  const adjustment=learningAdjustment(profile.learning,systemId);
   return {
   systemId, contractType:contract.contractType, symbol:market.symbol, marketName:market.name || market.symbol,
   tradeType:profile.tradeType, subTradeType:profile.subTradeType || '',
@@ -35,7 +50,9 @@ const signal = (systemId, market, profile, score, rationale, features) => {
   barrier:profile.barrier, barrier2:profile.barrier2,
   duration:Number(profile.duration), timeframeUnit:profile.timeframeUnit || 'Ticks',
   entryPoint:Number(market.prices.at(-1)), createdAt:Date.now(),
-  setupScore:clampScore(score), scoreMeaning:'relative setup ranking; not win probability',
+  setupScore:clampScore(score+adjustment), learningAdjustment:adjustment,
+  learningTrades:Number(profile.learning?.trades)||0,
+  scoreMeaning:'relative setup ranking; not win probability',
   rationale, features
   };
 };
