@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  evaluateAnalysisTool, evaluateAutomatedBot, evaluateAutoDAI, evaluateDennyBots
+} from '../src/services/independentSystemStrategies.js';
+import { resolveDerivContractProfile } from '../src/services/contractProfileRegistry.js';
+
+const prices = Array.from({length:180},(_,i)=>{
+  const cycle=Math.sin(i/4)*0.7+Math.sin(i/13)*0.3;
+  return Number((100+i*0.025+cycle).toFixed(3));
+});
+const market=(symbol='R_10')=>({symbol,name:symbol,prices,lastLiveAt:Date.now(),pipSize:3});
+const profile={tradeType:'Ups & Downs',subTradeType:'Rise/Fall',option:'Rise',duration:5,timeframeUnit:'Ticks'};
+
+test('each system emits its own identity and independently evaluated result',()=>{
+  const a=evaluateAnalysisTool([market()],[profile]);
+  const b=evaluateAutomatedBot(market(),profile);
+  const c=evaluateAutoDAI([market()],[profile],{minObservations:80});
+  const d=evaluateDennyBots(market(),profile);
+  assert.ok(a.length>0);
+  assert.ok(b);
+  assert.ok(c.length>=0);
+  assert.ok(d);
+  assert.equal(a[0].systemId,'analysis-tool');
+  assert.equal(b.systemId,'automated-bot');
+  if(c.length)assert.equal(c[0].systemId,'autod-ai');
+  assert.equal(d.systemId,'denny-bots');
+  for(const row of [...a,b,...c,d]){
+    assert.ok(row.setupScore>=0&&row.setupScore<=100);
+    assert.match(row.scoreMeaning,/not win probability/);
+  }
+});
+
+test('Denny Bots evaluates only its supplied market and rejects incomplete contract terms',()=>{
+  const wrong=resolveDerivContractProfile({...profile,option:'Both'});
+  assert.equal(wrong.supported,false);
+  assert.equal(evaluateDennyBots(market(),{...profile,option:'Both'}),null);
+  const valid=evaluateDennyBots(market('R_75'),profile);
+  assert.equal(valid.symbol,'R_75');
+});
+
+test('digit contracts retain complementary event definitions rather than duplicating a win claim',()=>{
+  const over=resolveDerivContractProfile({tradeType:'Digits',subTradeType:'Over/Under',option:'Over',barrier:'5'});
+  const under=resolveDerivContractProfile({tradeType:'Digits',subTradeType:'Over/Under',option:'Under',barrier:'5'});
+  const match=resolveDerivContractProfile({tradeType:'Digits',subTradeType:'Matches/Differs',option:'Matches',barrier:'5'});
+  const differ=resolveDerivContractProfile({tradeType:'Digits',subTradeType:'Matches/Differs',option:'Differs',barrier:'5'});
+  assert.equal(over.contractType,'DIGITOVER');
+  assert.equal(under.contractType,'DIGITUNDER');
+  assert.equal(match.contractType,'DIGITMATCH');
+  assert.equal(differ.contractType,'DIGITDIFF');
+  assert.notEqual(match.contractType,differ.contractType);
+});
+
+test('contract registry requires exact contract-specific parameters',()=>{
+  assert.equal(resolveDerivContractProfile({tradeType:'Touch & No Touch',subTradeType:'Touch/No Touch',option:'Touch'}).reason,'MISSING_REQUIRED_CONTRACT_TERMS');
+  assert.equal(resolveDerivContractProfile({tradeType:'Multipliers',subTradeType:'Multipliers',option:'Up'}).reason,'MISSING_REQUIRED_CONTRACT_TERMS');
+  assert.equal(resolveDerivContractProfile({tradeType:'Multipliers',subTradeType:'Multipliers',option:'Up',multiplier:10}).contractType,'MULTUP');
+  assert.equal(resolveDerivContractProfile({tradeType:'Accumulators',subTradeType:'',option:'Accumulate',growthRate:0.03}).contractType,'ACCU');
+});
+
+test('engines do not emit a trade for a profile that is not mapped to a Deriv contract',()=>{
+  const unsupported={...profile,tradeType:'Imaginary',subTradeType:'Unknown',option:'Buy'};
+  assert.deepEqual(evaluateAnalysisTool([market()],[unsupported]),[]);
+  assert.equal(evaluateAutomatedBot(market(),unsupported),null);
+  assert.equal(evaluateDennyBots(market(),unsupported),null);
+});
