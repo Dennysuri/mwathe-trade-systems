@@ -407,8 +407,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     }
 
     const barrier = config.tradeType === 'Digits' ? (config.subTradeType==='Over/Under'||config.subTradeType==='Matches/Differs'?String(target):'')
-      : config.tradeType==='Touch & No Touch' ? String(best.signal.barrier||'')
-      : config.subTradeType==='Higher/Lower' ? (isDown?'-':'+')+Math.max(atr*2,Math.abs(ticks.at(-1))*0.0001).toFixed(4) : ''
+      : (config.tradeType==='Touch & No Touch'||config.subTradeType==='Higher/Lower') ? String(best.signal.barrier||'') : ''
     try {
       const timing = resolveAutoContractTiming({tradeType:config.tradeType,subTradeType:config.subTradeType,prices:ticks})
       const signal = {symbol,tradeType:config.tradeType,subTradeType:config.subTradeType,option:selectedOption,predictedDigit:target,barrier,duration:timing.duration,timeframeUnit:timing.timeframeUnit,timeframeMode:'Auto',createdAt:Date.now(),sourceTickAt:lastLiveTickAtRef.current[symbol],expiryEpoch:timing.expiryEpoch,growthRate:0.01,multiplier:100,takeProfit:Math.max(0.01,(parseFloat(config.targetProfit)||0)-sessionRef.current.pl),contractStopLoss:Math.max(0.01,(parseFloat(config.stopLoss)||0)+sessionRef.current.pl)}
