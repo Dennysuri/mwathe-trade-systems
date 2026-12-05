@@ -12,7 +12,8 @@ export function createRecoveryLedger(baseStake = 1) {
     actualProfit: 0,
     deficit: 0,
     recoveryTrades: 0,
-    settledTrades: 0
+    settledTrades: 0,
+    lastProfit: null
   };
 }
 
@@ -38,11 +39,11 @@ export function recordRecoveryOutcome(ledger, {
 }
 
 /**
- * Size the next recovery order from the remaining cumulative gap and the
- * current quote's net-profit-per-unit. The configured martingale is the
- * minimum recovery progression; the quote-derived stake may be higher.
- * The configured progression compounds from the previous stake; account and
- * configured stop-loss guards authorize the resulting amount.
+ * Keep the cumulative ideal-profit deficit as the recovery objective, while
+ * letting the user's configured martingale control stake progression.
+ * A loss advances the configured multiplier; a partial win retains the
+ * current recovery stake; only a cleared deficit restores the base stake.
+ * Account balance and the user's configured stop-loss remain the hard limits.
  */
 export function nextRecoveryStake(ledger, {
   baseStake = ledger?.baseStake || 1,
@@ -62,8 +63,11 @@ export function nextRecoveryStake(ledger, {
       reason: 'The quoted contract has no positive net winning return.' };
   }
   const requiredStake = deficit / rate;
-  const configuredProgression = Math.max(base, Number(currentStake) || base) * factor;
-  const stake = Math.max(configuredProgression, requiredStake);
+  const previousStake = Math.max(base, Number(currentStake) || base);
+  const configuredProgression = Number(ledger?.lastProfit) > 0
+    ? previousStake
+    : previousStake * factor;
+  const stake = configuredProgression;
   if (!Number.isFinite(stake) || stake <= 0) {
     return { allowed: false, recovered: false, stake: null, requiredStake: roundMoney(requiredStake), deficit,
       reason: 'The quote-derived recovery stake is not a valid finite amount.' };
