@@ -333,7 +333,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
           :config.subTradeType==='Touch/No Touch'?['Touch','No Touch']
           :config.subTradeType==='Multipliers'||config.subTradeType==='Turbos'?['Up','Down']
           :config.subTradeType==='Call/Put'?['Call','Put']:[]) : [config.option]
-      const independentProfiles=optionsForProfile.map(option=>{const profile={...config,option,duration:Number(config.durationValue||config.duration||1),timeframeUnit:config.timeframeUnit||'Auto'};const learningBySymbol=Object.fromEntries(MARKET_SYMBOLS.map(symbol=>[symbol,summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.AUTOD_AI,accountId,profile:{...profile,symbol}})]));return {...profile,learningBySymbol}})
+      const independentProfiles=optionsForProfile.map(option=>{const profile={...config,option,barrier:config.tradeType==='Digits'&&['Over/Under','Matches/Differs'].includes(config.subTradeType)?String(config.predictedDigit):undefined,duration:Number(config.durationValue||config.duration||1),timeframeUnit:config.timeframeUnit||'Auto'};const learningBySymbol=Object.fromEntries(MARKET_SYMBOLS.map(symbol=>[symbol,summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.AUTOD_AI,accountId,profile:{...profile,symbol}})]));return {...profile,learningBySymbol}})
       const independentCandidates=evaluateAutoDAI(opportunityMarkets,independentProfiles,{minObservations:80})
       const independentByKey=new Map(independentCandidates.map(item=>[`${item.symbol}|${item.option}`,item]))
       const candidates=[]
