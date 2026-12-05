@@ -70,6 +70,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const consecutiveLossesRef = useRef(0)
   const lastResearchNoticeRef = useRef('')
   const lastCalibrationNoticeRef = useRef('')
+  const cycleErrorRef = useRef({ message: '', count: 0 })
   const balanceWaitLoggedRef = useRef(false)
   const shouldAutoScrollRef = useRef(true)
   const accountBalanceRef = useRef(null)
@@ -567,6 +568,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
         const profit = parseFloat(contractResult.profit || 0); const isWin = profit > 0
+        cycleErrorRef.current = { message: '', count: 0 }
         recordContractOutcome(signal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Automated Bot', accountType, quote: proposalRes.proposal })
         recordAdaptiveOutcome(signal, { profit, stake: currentStakeRef.current, score: currentTarget.score, bot: 'Automated Bot' })
         
@@ -606,7 +608,17 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         if (sessionPLRef.current >= parseFloat(targetProfit)) { addLog(`Profit target reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         if (sessionPLRef.current <= -parseFloat(stopLoss)) { addLog(`Configured loss limit reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         await new Promise(r => setTimeout(r, 250))
-      } catch (error) { if (!isRunningRef.current) break; addLog('Trading cycle error; retrying after a pause.'); await new Promise(r => setTimeout(r, 2000)) }
+      } catch (error) {
+        if (!isRunningRef.current) break
+        const message = String(error?.message || 'Unknown error').slice(0, 180)
+        const previous = cycleErrorRef.current
+        const count = previous.message === message ? previous.count + 1 : 1
+        cycleErrorRef.current = { message, count }
+        if (count === 1 || count % 5 === 0) {
+          addLog(`Trading cycle error: ${message}. Retrying (repeat ${count}).`)
+        }
+        await new Promise(r => setTimeout(r, 2000))
+      }
     }
     researchInFlightRef.current = false
   }
