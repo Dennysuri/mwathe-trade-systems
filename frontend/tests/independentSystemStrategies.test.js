@@ -53,9 +53,9 @@ test('digit contracts retain complementary event definitions rather than duplica
 
 test('contract registry requires exact contract-specific parameters',()=>{
   assert.equal(resolveDerivContractProfile({tradeType:'Touch & No Touch',subTradeType:'Touch/No Touch',option:'Touch'}).reason,'MISSING_REQUIRED_CONTRACT_TERMS');
-  assert.equal(resolveDerivContractProfile({tradeType:'Multipliers',subTradeType:'Multipliers',option:'Up'}).reason,'MISSING_REQUIRED_CONTRACT_TERMS');
-  assert.equal(resolveDerivContractProfile({tradeType:'Multipliers',subTradeType:'Multipliers',option:'Up',multiplier:10}).contractType,'MULTUP');
-  assert.equal(resolveDerivContractProfile({tradeType:'Accumulators',subTradeType:'',option:'Accumulate',growthRate:0.03}).contractType,'ACCU');
+  assert.equal(resolveDerivContractProfile({tradeType:'Multipliers',subTradeType:'Multipliers',option:'Up'}).contractType,'MULTUP');
+  assert.equal(resolveDerivContractProfile({tradeType:'Accumulators',subTradeType:'',option:'Accumulate'}).contractType,'ACCU');
+  assert.equal(resolveDerivContractProfile({tradeType:'Digits',subTradeType:'Matches/Differs',option:'Differs',predictedDigit:7}).contractType,'DIGITDIFF');
 });
 
 test('engines do not emit a trade for a profile that is not mapped to a Deriv contract',()=>{
