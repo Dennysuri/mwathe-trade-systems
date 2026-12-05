@@ -7,6 +7,7 @@ import { recordContractOutcome, getForwardContractCalibration } from '../service
 import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
+import { validateProposalQuote } from '../services/derivContractValidation.js'
 import { seedMarketHistory, recordMarketTick, getMarketBehaviorProfile, isMarketFresh, resetMarketBehaviorProfiles } from '../services/marketBehaviorIntelligence'
 import { assessCandidateConfidence, rankValidatedCandidates } from '../services/candidateDecisionIntelligence'
 import { evaluateAutoDAI } from '../services/independentSystemStrategies.js'
@@ -163,6 +164,8 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                 addLog(`⛔ ${pending.proposal.contract_type} unavailable on ${rejectedSymbol} (${reason}). Skipping this market for 60s; no order sent.`)
                 if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 300)
               } else {
+                const quoteRequestedAt=Date.now()
+                if(pendingEntryRef.current)pendingEntryRef.current.quoteRequestedAt=quoteRequestedAt
                 websocket.send(JSON.stringify({...pending.proposal,req_id:Date.now()}))
               }
             }
@@ -174,6 +177,17 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                 if (isRunningRef.current) nextTradeTimer.current = setTimeout(() => executeTrade(), 1000)
               } else {
                 const signal = pendingEntryRef.current
+                const quoteValidation=validateProposalQuote(msg,{
+                  receivedAt:Number(signal?.quoteRequestedAt),now:Date.now(),maxAgeMs:5000,
+                  expectedSymbol:signal?.symbol,
+                  expectedContractType:msg.echo_req?.contract_type
+                })
+                if(!quoteValidation.valid){
+                  pendingEntryRef.current=null
+                  addLog(`⛔ Proposal rejected: ${quoteValidation.reason}. No purchase sent.`)
+                  if(isRunningRef.current)nextTradeTimer.current=setTimeout(()=>executeTrade(),500)
+                  return
+                }
                 const isDemoAccount = /^VRTC/i.test(String(accountId || ''))
                 const calibration = getForwardContractCalibration(
                   signal, msg.proposal.currency || accountCurrencyRef.current, msg.proposal
@@ -213,6 +227,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                   }
                   pendingEntryRef.current = { ...recoverySignal, stake: recoveryPlan.stake, recoveryStakeLocked: true, recoveryPreviousStake: priorStake }
                   const adjustedProposal = buildProposal(pendingEntryRef.current, recoveryPlan.stake, accountCurrencyRef.current)
+                  pendingEntryRef.current.quoteRequestedAt=Date.now()
                   websocket.send(JSON.stringify(adjustedProposal))
                   return
                 }
@@ -434,7 +449,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
       if (adaptiveStatus.blocked) { addLog(`🧠 Strategy recovery pause: this exact strategy is cooling down across all markets.`); nextTradeTimer.current = setTimeout(() => runResearchCycle(), Math.max(500, adaptiveStatus.blockedUntil - Date.now())); return }
       const proposal = buildProposal(signal,sessionRef.current.stake,accountCurrencyRef.current)
       const reqId = Date.now()
-      pendingProposalRef.current = {proposal,reqId}; pendingEntryRef.current = { ...signal, stake: sessionRef.current.stake }
+      pendingProposalRef.current = {proposal,reqId}; pendingEntryRef.current = { ...signal, stake: sessionRef.current.stake, quoteRequestedAt: null }
       addLog(`🔎 Live setup ${selectedOption}; validating ${proposal.contract_type} with Deriv.`)
       socket.send(JSON.stringify({contracts_for:symbol,req_id:reqId}))
     } catch (error) { addLog(`⛔ ${error.message}`); nextTradeTimer.current = setTimeout(() => runResearchCycle(), 1000) }
