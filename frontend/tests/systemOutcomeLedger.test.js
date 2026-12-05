@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSystemOutcomeLedger } from '../src/services/systemOutcomeLedger.js';
+import { createSystemOutcomeLedger, claimContractSettlement } from '../src/services/systemOutcomeLedger.js';
 
 class MemoryStorage {
   values=new Map();
@@ -46,4 +46,13 @@ test('invalid system identity and incomplete settlement fail closed',()=>{
   const ledger=createSystemOutcomeLedger({systemId:'analysis-tool',accountId:'VRTC500',storage:new MemoryStorage()});
   assert.throws(()=>ledger.record(profile,{profit:1,stake:1}));
   assert.throws(()=>ledger.record(profile,{contractId:'x',profit:1,stake:0}));
+});
+
+test('a broker contract final update can be claimed only once per session',()=>{
+  const settled=new Set();
+  assert.equal(claimContractSettlement(settled,'contract-123'),true);
+  assert.equal(claimContractSettlement(settled,'contract-123'),false);
+  assert.equal(claimContractSettlement(settled,'contract-456'),true);
+  assert.equal(claimContractSettlement(settled,null),false);
+  assert.equal(settled.size,2);
 });
