@@ -356,11 +356,17 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
               :subTradeType==='Multipliers'||subTradeType==='Turbos'?['Up','Down']
               :subTradeType==='Call/Put'?['Call','Put']:[]) : [independentOption]
           const dennyMarket={symbol, name:selectedMarket, prices:tickHistoryRef.current, lastLiveAt:Date.now()}
-          const dennyDecisions=candidateOptions.map(candidateOption=>evaluateDennyBots(dennyMarket,{
-            tradeType,subTradeType,option:candidateOption,predictedDigit:Number(predictedDigit),
-            barrier:tradeType==='Digits'?String(predictedDigit):undefined,
-            duration:Number(durationValue),timeframeUnit
-          })).filter(Boolean).sort((a,b)=>b.setupScore-a.setupScore)
+          const dennyRecent=tickHistoryRef.current.slice(-21)
+          const dennyMoves=dennyRecent.slice(1).map((value,index)=>Math.abs(value-dennyRecent[index]))
+          const dennyBarrierStep=Math.max(dennyMoves.reduce((sum,value)=>sum+value,0)/Math.max(1,dennyMoves.length)*2,Math.abs(dennyRecent.at(-1)||1)*0.0001)
+          const dennyDecisions=candidateOptions.map(candidateOption=>{
+            const needsBarrier=tradeType==='Touch & No Touch'||(tradeType==='Ups & Downs'&&subTradeType==='Higher/Lower')
+            const barrier=tradeType==='Digits'?String(predictedDigit):needsBarrier?(candidateOption==='Lower'||candidateOption==='No Touch'?'-':'+')+dennyBarrierStep.toFixed(4):undefined
+            return evaluateDennyBots(dennyMarket,{
+              tradeType,subTradeType,option:candidateOption,predictedDigit:Number(predictedDigit),
+              barrier,duration:Number(durationValue),timeframeUnit
+            })
+          }).filter(Boolean).sort((a,b)=>b.setupScore-a.setupScore)
           const dennyDecision=dennyDecisions[0]
           if(!dennyDecision){
             addLog('No contract-specific Denny setup passed its independent strategy checks; no order sent.')
