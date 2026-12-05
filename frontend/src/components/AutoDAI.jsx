@@ -271,7 +271,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
               if (!msg.error && msg.proposal_open_contract) {
                 const contract = msg.proposal_open_contract
                 if (contract.is_sold || contract.is_expired) {
-                  const settledId=String(contract.contract_id||'')
+                  const settledId=String(contract.contract_id||currentContract?.id||'')
                   if(settledId&&!settledContractsRef.current.has(settledId)){
                     settledContractsRef.current.add(settledId)
                     handleContractResult(parseFloat(contract.profit),contract)
