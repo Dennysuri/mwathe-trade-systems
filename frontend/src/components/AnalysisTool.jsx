@@ -2,7 +2,6 @@ import { useState, useEffect, useRef } from 'react'
 import { motion } from 'framer-motion'
 import { Brain, Activity, Zap, Play, Square, Cpu, CheckCircle2 } from 'lucide-react'
 import { MARKET_SYMBOLS, VOLATILITY_MARKETS, buildProposal } from '../services/tradingCore'
-import { rankLiveStrategyUniverse, findSelectedStrategyOpportunity } from '../services/strategyUniverse'
 import { evaluateAnalysisTool } from '../services/independentSystemStrategies.js'
 import { beginPaperTrial, advancePaperTrials, getPaperForwardSummary } from '../services/paperForwardCalibration'
 import { createMarketWindow, seedMarketWindow, appendLiveTick, isLiveReady } from '../services/liveMarketWindow'
@@ -209,17 +208,19 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
           predictedDigit:Number(config.predictedDigit),barrier:config.barrier,
           duration:Number(config.duration),timeframeUnit:config.timeframeUnit
         }))
-        const independentCandidates=evaluateAnalysisTool(marketSnapshots,independentProfiles,{minObservations:80})
-        const ranked=await rankLiveStrategyUniverse(marketSnapshots,config,{now,maxAgeMs:5000,minLiveTicks:1})
-        const rankedSelected=findSelectedStrategyOpportunity(ranked,config)
-        const independentLeader=independentCandidates[0]
-        const independentGate=Boolean(rankedSelected && independentLeader
-          && rankedSelected.symbol===independentLeader.symbol
-          && rankedSelected.signal.option===independentLeader.option
-          && rankedSelected.profile.tradeType===independentLeader.tradeType
-          && rankedSelected.profile.subTradeType===independentLeader.subTradeType)
-        const selectedBest=independentGate ? rankedSelected : null
-        const marketCount=new Set(ranked.map(item=>item.symbol)).size
+        const rawIndependentCandidates=evaluateAnalysisTool(marketSnapshots,independentProfiles,{minObservations:80})
+        const freshMarketCount=marketSnapshots.filter(m=>m.lastLiveAt&&now-m.lastLiveAt>=0&&now-m.lastLiveAt<=5000&&m.liveTicks>=1).length
+        const independentCandidates=rawIndependentCandidates.map(decision=>({
+          symbol:decision.symbol,
+          marketName:decision.marketName,
+          score:decision.setupScore,
+          qualified:true,
+          signal:{...decision,contractTimeframe:`${decision.duration} ${decision.timeframeUnit}`},
+          profile:{tradeType:decision.tradeType,subTradeType:decision.subTradeType,option:decision.option,duration:decision.duration,timeframeUnit:decision.timeframeUnit},
+          report:{candidate:{option:decision.option,score:decision.setupScore},sampleSize:decision.features?.observations||0}
+        }))
+        const selectedBest=independentCandidates[0]||null
+        const marketCount=freshMarketCount
         if(selectedBest?.qualified){
           setFinalSignal({researchOnly:true,signalFound:true,market:selectedBest.marketName,tradeType:selectedBest.profile.tradeType,subTradeType:selectedBest.profile.subTradeType,option:selectedBest.signal.option,entryPoint:selectedBest.signal.entryPoint,contractDuration:selectedBest.signal.contractTimeframe,sampleSize:selectedBest.report.sampleSize,marketCount,score:selectedBest.score,detail:`Qualified signal for the selected contract and exact timeframe. Relative setup score only; not a calibrated win probability.`})
           if(activeRef.current)publishCandidate(selectedBest,config)
