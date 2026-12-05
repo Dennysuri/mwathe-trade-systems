@@ -319,7 +319,7 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
       }
       if(!evidence) continue;
       const raw=profile.tradeType==='Digits'
-        ? 35+Math.min(30,evidence.drift*300)+Math.min(20,evidence.edge*200)
+        ? 35+Math.min(25,evidence.drift*300)+Math.min(15,evidence.edge*200)+Math.min(10,evidence.effectiveObservations/4)
         : profile.tradeType==='Accumulators'
           ? 35+evidence.stability*30+Math.max(0,20-evidence.breachCount*4)+Math.max(0,10-evidence.meanAbs*1000)
           : profile.tradeType==='Touch & No Touch'
@@ -410,7 +410,7 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
         ...(profile.tradeType==='Touch & No Touch'&&!profile.barrier?{barrier:deriveTouchBarrier(prices)}:{}) ,
         ...(profile.subTradeType==='Higher/Lower'&&!profile.barrier?{barrier:deriveDirectionalBarrier(prices,profile.option)}:{})
       };
-      if(eventScore<12&&!['Accumulators','Vanillas'].includes(effectiveProfile.tradeType))continue;
+      if(eventScore<12&&!['Accumulators','Vanillas','Digits'].includes(effectiveProfile.tradeType))continue;
       const gate=profileReady(effectiveProfile);if(!gate.valid)continue;
       let evidence,score;
       if(effectiveProfile.tradeType==='Multipliers'){
