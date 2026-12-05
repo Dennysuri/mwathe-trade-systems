@@ -7,6 +7,8 @@ import { recordContractOutcome, getContractPerformance } from '../services/contr
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { evaluateDennyBots } from '../services/independentSystemStrategies.js'
+import { recordSystemOutcome } from '../services/systemOutcomeLedger.js'
+import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
@@ -451,6 +453,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         const profit = parseFloat(contractResult.profit || 0)
         const isWin = profit > 0
         const performance = recordContractOutcome(executionSignal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Denny Bots' })
+        recordSystemOutcome({ systemId: TRADING_SYSTEMS.DENNY_BOTS, accountId, profile: executionSignal, outcome: { contractId: contractResult.contract_id, profit, stake: currentStakeRef.current, askPrice: proposal.ask_price, payout: proposal.payout, settledAt: Date.now() } })
         if (performance) addLog(`Thamira history: ${performance.trades} settled for this exact setup; win rate ${performance.winRate === null ? 'n/a' : (performance.winRate * 100).toFixed(1) + '%'}.`)
         totalTradesRef.current += 1
         sessionPLRef.current += profit
