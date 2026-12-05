@@ -176,10 +176,12 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
     const prices=finite(market.prices);
     if (!market.symbol || prices.length<minObservations || !market.lastLiveAt || Date.now()-market.lastLiveAt>5000) continue;
     for (const inputProfile of profiles || []) {
-      const profile=inputProfile.tradeType==='Touch & No Touch'&&!inputProfile.barrier
-        ? {...inputProfile,barrier:deriveTouchBarrier(prices)}
-        : inputProfile.subTradeType==='Higher/Lower'&&!inputProfile.barrier
-          ? {...inputProfile,barrier:deriveDirectionalBarrier(prices,inputProfile.option)} : inputProfile;
+      const profile={
+        ...inputProfile,
+        learning:inputProfile.learningBySymbol?.[market.symbol]||inputProfile.learning||null,
+        ...(inputProfile.tradeType==='Touch & No Touch'&&!inputProfile.barrier?{barrier:deriveTouchBarrier(prices)}:{}),
+        ...(inputProfile.subTradeType==='Higher/Lower'&&!inputProfile.barrier?{barrier:deriveDirectionalBarrier(prices,inputProfile.option)}:{})
+      };
       const gate=profileReady(profile); if(!gate.valid) continue;
       let evidence;
       if(profile.tradeType==='Digits') evidence=evaluateDigitEvent(prices,profile,market.pipSize);
