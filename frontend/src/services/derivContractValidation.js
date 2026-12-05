@@ -57,11 +57,13 @@ export function validateProposalQuote(proposal, {
   if (!proposal || proposal.error) {
     return { valid: false, reason: 'PROPOSAL_ERROR', brokerMessage: proposal?.error?.message || null };
   }
-  const id = proposal.id ?? proposal.proposal?.id;
-  const ask = Number(proposal.ask_price ?? proposal.proposal?.ask_price);
-  const payout = Number(proposal.payout ?? proposal.proposal?.payout);
-  const symbol = proposal.echo_req?.underlying_symbol ?? proposal.underlying_symbol ?? proposal.proposal?.underlying;
-  const contractType = proposal.echo_req?.contract_type ?? proposal.contract_type ?? proposal.proposal?.contract_type;
+  const quote = proposal.proposal ?? proposal;
+  const echo = proposal.echo_req ?? quote.echo_req ?? {};
+  const id = quote.id;
+  const ask = Number(quote.ask_price);
+  const payout = Number(quote.payout);
+  const symbol = echo.underlying_symbol ?? quote.underlying_symbol ?? quote.underlying;
+  const contractType = echo.contract_type ?? quote.contract_type;
   const ageMs = now - Number(receivedAt);
   if (!id) return { valid: false, reason: 'MISSING_PROPOSAL_ID' };
   if (!finitePositive(ask) || !finitePositive(payout) || payout <= ask) {
@@ -70,10 +72,16 @@ export function validateProposalQuote(proposal, {
   if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > maxAgeMs) {
     return { valid: false, reason: 'STALE_PROPOSAL', ageMs, maxAgeMs };
   }
-  if (expectedSymbol && symbol && symbol !== expectedSymbol) {
+  if (expectedSymbol && !symbol) {
+    return { valid: false, reason: 'PROPOSAL_SYMBOL_UNVERIFIED', expectedSymbol };
+  }
+  if (expectedSymbol && symbol !== expectedSymbol) {
     return { valid: false, reason: 'PROPOSAL_SYMBOL_MISMATCH', expectedSymbol, actualSymbol: symbol };
   }
-  if (expectedContractType && contractType && contractType !== expectedContractType) {
+  if (expectedContractType && !contractType) {
+    return { valid: false, reason: 'PROPOSAL_CONTRACT_TYPE_UNVERIFIED', expectedContractType };
+  }
+  if (expectedContractType && contractType !== expectedContractType) {
     return { valid: false, reason: 'PROPOSAL_CONTRACT_TYPE_MISMATCH', expectedContractType, actualContractType: contractType };
   }
   return {
