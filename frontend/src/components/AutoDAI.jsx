@@ -77,6 +77,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
   const pipSizeBySymbolRef = useRef({})
   const pendingProposalRef = useRef(null)
   const pendingEntryRef = useRef(null)
+  const settledContractsRef = useRef(new Set())
   const autoExitRequestedRef = useRef(new Set())
   const contractUnavailableUntilRef = useRef({})
   const lastScanStatusRef = useRef('')
@@ -270,7 +271,11 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
               if (!msg.error && msg.proposal_open_contract) {
                 const contract = msg.proposal_open_contract
                 if (contract.is_sold || contract.is_expired) {
-                  handleContractResult(parseFloat(contract.profit))
+                  const settledId=String(contract.contract_id||'')
+                  if(settledId&&!settledContractsRef.current.has(settledId)){
+                    settledContractsRef.current.add(settledId)
+                    handleContractResult(parseFloat(contract.profit),contract)
+                  }
                   setCurrentContract(null)
                   autoExitRequestedRef.current.delete(contract.contract_id)
                 } else {
@@ -429,13 +434,13 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     } catch (error) { addLog(`⛔ ${error.message}`); nextTradeTimer.current = setTimeout(() => runResearchCycle(), 1000) }
   }
 
-  const handleContractResult = (profit) => {
+  const handleContractResult = (profit, settledContract = null) => {
     const session = sessionRef.current
     const config = configRef.current
     session.totalTrades += 1
     const settledSignal = pendingEntryRef.current || {}
-    const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI', accountType: /^VRTC/i.test(String(accountId || '')) ? 'demo' : 'real', quote: settledSignal.quote })
-    recordSystemOutcome({ systemId: TRADING_SYSTEMS.AUTOD_AI, accountId, profile: settledSignal, outcome: { contractId: currentContract?.id, profit, stake: settledSignal.stake ?? session.stake, askPrice: settledSignal.quote?.ask_price, payout: settledSignal.quote?.payout, settledAt: Date.now() } })
+    const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: settledContract?.contract_id ?? currentContract?.id, bot: 'AutoD AI', accountType: /^VRTC/i.test(String(accountId || '')) ? 'demo' : 'real', quote: settledSignal.quote })
+    recordSystemOutcome({ systemId: TRADING_SYSTEMS.AUTOD_AI, accountId, profile: settledSignal, outcome: { contractId: settledContract?.contract_id ?? currentContract?.id, profit, stake: settledSignal.stake ?? session.stake, askPrice: settledSignal.quote?.ask_price, payout: settledSignal.quote?.payout, settledAt: Date.now() } })
     recoveryLedgerRef.current = recordRecoveryOutcome(recoveryLedgerRef.current, { profit, baseStakeWinProfit: Number(settledSignal.baseStakeWinProfit) || 0 })
     if (outcomeStats) addLog(`Settled ${outcomeStats.trades} exact-profile contracts; ${outcomeStats.wins} wins, ${outcomeStats.losses} losses.`)
     pendingEntryRef.current = null
@@ -460,7 +465,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     if (isRunningRef.current) { addLog(`P/L: ${session.pl.toFixed(2)} | Trades: ${session.totalTrades}`); nextTradeTimer.current=setTimeout(()=>executeTrade(),1000) }
   }
 
-  const startBot = () => { setValidationError(''); if (!balanceReady || accountBalanceRef.current === null || !Number.isFinite(accountBalanceRef.current)) { setValidationError('Waiting for the selected account balance to be confirmed.'); return }; if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; recoveryLedgerRef.current=createRecoveryLedger(parseFloat(stake)||0.35); shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; historySeededRef.current=new Set(); pendingLiveTicksRef.current={}; lastLiveTickAtRef.current={}; latestOpportunityRef.current=null; researchGenerationRef.current += 1; researchInFlightRef.current=null; if(researchTimerRef.current) clearTimeout(researchTimerRef.current); resetMarketBehaviorProfiles(); MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); runResearchCycle() }
+  const startBot = () => { setValidationError(''); if (!balanceReady || accountBalanceRef.current === null || !Number.isFinite(accountBalanceRef.current)) { setValidationError('Waiting for the selected account balance to be confirmed.'); return }; if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }; if (nextTradeTimer.current) clearTimeout(nextTradeTimer.current); setIsRunning(true); isRunningRef.current = true; setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConsecutiveLosses(0); sessionRef.current={totalTrades:0,wins:0,losses:0,lossStreak:0,stake:parseFloat(stake),pl:0}; recoveryLedgerRef.current=createRecoveryLedger(parseFloat(stake)||0.35); settledContractsRef.current.clear(); shouldAutoScrollRef.current=true; addLog(` AutoD AI Started`); addLog('Market: autonomous scan across volatility indices'); addLog(`Target: $${targetProfit} | Stop: $${stopLoss}`); tickHistoryRef.current={}; historySeededRef.current=new Set(); pendingLiveTicksRef.current={}; lastLiveTickAtRef.current={}; latestOpportunityRef.current=null; researchGenerationRef.current += 1; researchInFlightRef.current=null; if(researchTimerRef.current) clearTimeout(researchTimerRef.current); resetMarketBehaviorProfiles(); MARKET_SYMBOLS.forEach((symbol,index)=>ws.send(JSON.stringify({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: Date.now()+index }))); runResearchCycle() }
   const stopBot = () => { setIsRunning(false); isRunningRef.current = false; researchGenerationRef.current += 1; if (nextTradeTimer.current) { clearTimeout(nextTradeTimer.current); nextTradeTimer.current = null }; if (researchTimerRef.current) { clearTimeout(researchTimerRef.current); researchTimerRef.current = null }; latestOpportunityRef.current = null; addLog(`⏹️ AI stopped new entries; any open contract remains monitored until settlement.`) }
   const resetBot = () => {
     if (isRunningRef.current || currentContract) return
