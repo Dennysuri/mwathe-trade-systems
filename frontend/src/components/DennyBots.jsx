@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, Activity } from 'lucide-react'
 import { buildProposal, isFreshSignal, calculateDennyRecoveryStake, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { validateEntryWindow } from '../services/strategyIntelligence'
+import { validateProposalQuote } from '../services/derivContractValidation.js'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
@@ -423,7 +424,14 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         }
 
         addLog(`Requesting ${proposalReq.contract_type} proposal on ${proposalReq.underlying_symbol}...`)
+        const quoteRequestedAt=Date.now()
         const proposalRes = await wsRequest(proposalReq)
+        const quoteValidation=validateProposalQuote(proposalRes,{
+          receivedAt:quoteRequestedAt,now:Date.now(),maxAgeMs:5000,
+          expectedSymbol:proposalReq.underlying_symbol,
+          expectedContractType:proposalReq.contract_type
+        })
+        if(!quoteValidation.valid)throw new Error(`Proposal rejected: ${quoteValidation.reason}. No purchase sent.`)
         const proposal = proposalRes.proposal
         if (!proposal?.id || !Number.isFinite(Number(proposal.ask_price)) || Number(proposal.ask_price) <= 0) {
           throw new Error('Deriv returned an incomplete or invalid trade proposal. No order was sent.')
