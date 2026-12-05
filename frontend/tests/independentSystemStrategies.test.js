@@ -31,6 +31,17 @@ test('each system emits its own identity and independently evaluated result',()=
   }
 });
 
+test('system-specific settled history adjusts ranking without being called a probability',()=>{
+  const baseline=evaluateAutomatedBot(market(),profile);
+  const trained=evaluateAutomatedBot(market(),{...profile,learning:{
+    trades:60,wins:48,losses:12,winRate:0.8,lowerBound:0.68,
+    recentTrades:30,recentWinRate:0.8
+  }});
+  assert.ok(trained.setupScore>baseline.setupScore);
+  assert.equal(trained.learningTrades,60);
+  assert.equal(trained.scoreMeaning,'relative setup ranking; not win probability');
+});
+
 test('Denny Bots evaluates only its supplied market and rejects incomplete contract terms',()=>{
   const wrong=resolveDerivContractProfile({...profile,option:'Both'});
   assert.equal(wrong.supported,false);
