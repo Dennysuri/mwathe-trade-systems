@@ -26,10 +26,11 @@ export const CONTRACT_PROFILE_REGISTRY = Object.freeze({
 });
 
 const keyOf = ({ tradeType, subTradeType = '', option } = {}) =>
-  [tradeType, subTradeType, option].join('|');
+  tradeType === 'Accumulators' && !subTradeType ? 'Accumulators||Accumulate' : [tradeType, subTradeType, option].join('|');
 
 export function resolveDerivContractProfile(profile = {}) {
   const key = keyOf(profile);
+  if (profile.option === 'Both') return { supported: false, reason: 'BOTH_IS_NOT_AN_EXECUTABLE_CONTRACT', key };
   const definition = CONTRACT_PROFILE_REGISTRY[key];
   if (!definition) return { supported: false, reason: 'UNMAPPED_CONTRACT_PROFILE', key };
   const missing = [];
