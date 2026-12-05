@@ -297,7 +297,7 @@ export function evaluateAutomatedBot(market, profile) {
     return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,'Vanilla expiry model estimates terminal direction using observed tick cadence and rolling expiry windows.',e);
   }
   if(profile.tradeType==='Touch & No Touch'){
-    const e=touchPathStats(prices,profile);if(!e)return null;
+    const e=touchPathStats(prices,profile,market.tickTimes);if(!e)return null;
     const score=25+Math.min(55,e.wilsonLower*70)+Math.min(15,e.observations/20);
     return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,
       'Automated Bot first-passage model evaluates whether the signed barrier is reached within the selected tick horizon.',e);
