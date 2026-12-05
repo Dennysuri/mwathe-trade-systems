@@ -9,7 +9,7 @@ import { evaluateAutomatedBot } from '../services/independentSystemStrategies.js
 import { recordSystemOutcome } from '../services/systemOutcomeLedger.js'
 import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 import { getForwardContractCalibration, recordContractOutcome } from '../services/contractOutcomeIntelligence'
-import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
+import { evaluateAccountRisk } from '../services/adaptiveTradingIntelligence'
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateAutoExit } from '../services/autoExitManager'
@@ -486,26 +486,13 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         if (!currentTarget) {
           const activeFeeds = Number(researchSnapshot.marketCount || 0)
           const config = researchConfigRef.current
-          const strategyStatus = getAdaptiveStrategyStatus({
-            tradeType: config.tradeType, subTradeType: config.subTradeType,
-            option: config.option, predictedDigit: config.predictedDigit,
-            duration: config.duration, timeframeUnit: config.timeframeUnit
-          })
-          if (strategyStatus.blocked) {
-            const stateKey = `post-loss:${strategyStatus.key}:${strategyStatus.consecutiveLosses}`
-            if (lastResearchNoticeRef.current !== stateKey) {
-              addLog('Post-loss protection active; scanning for a stronger setup.')
-              lastResearchNoticeRef.current = stateKey
-            }
-          } else {
-            const stateKey = activeFeeds < UNIQUE_MARKETS.length
-              ? `feeds:${activeFeeds}` : `monitoring:${activeFeeds}`
-            if (lastResearchNoticeRef.current !== stateKey) {
-              addLog(activeFeeds < UNIQUE_MARKETS.length
-                ? `Restoring live market feeds (${activeFeeds}/${UNIQUE_MARKETS.length}).`
-                : `Monitoring ${activeFeeds} live markets; awaiting a qualified entry.`)
-              lastResearchNoticeRef.current = stateKey
-            }
+          const stateKey = activeFeeds < UNIQUE_MARKETS.length
+            ? `feeds:${activeFeeds}` : `monitoring:${activeFeeds}`
+          if (lastResearchNoticeRef.current !== stateKey) {
+            addLog(activeFeeds < UNIQUE_MARKETS.length
+              ? `Restoring live market feeds (${activeFeeds}/${UNIQUE_MARKETS.length}).`
+              : `Monitoring ${activeFeeds} live markets; awaiting a qualified entry.`)
+            lastResearchNoticeRef.current = stateKey
           }
           await new Promise(r => setTimeout(r, 1000))
           continue
@@ -515,18 +502,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           ...currentTarget.signal,
           setupScore: currentTarget.score,
           growthRate: 0.01, multiplier: 100, takeProfit: Math.max(0.01, (parseFloat(targetProfit) || 0) - sessionPLRef.current), contractStopLoss: Math.max(0.01, (parseFloat(stopLoss) || 0) + sessionPLRef.current)
-        }
-        // Loss history is tracked for diagnostics, but setup score is not a
-        // calibrated probability and must not impose arbitrary entry delays.
-        const adaptiveGate = getAdaptiveStrategyStatus(signal, Date.now())
-        if (adaptiveGate.blocked) {
-          const stateKey = `post-loss:${adaptiveGate.key}:${adaptiveGate.consecutiveLosses}`
-          if (lastResearchNoticeRef.current !== stateKey) {
-            addLog('Post-loss protection active; scanning for a stronger setup.')
-            lastResearchNoticeRef.current = stateKey
-          }
-          await new Promise(resolve => setTimeout(resolve, Math.min(5000, Math.max(500, adaptiveGate.blockedUntil - Date.now()))))
-          continue
         }
         const accountRisk = evaluateAccountRisk({ balance: accountBalanceRef.current, sessionPL: sessionPLRef.current, targetProfit, stopLoss, nextStake: currentStakeRef.current })
         if (!accountRisk.allowEntry) {
@@ -617,7 +592,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         const profit = parseFloat(contractResult.profit || 0); const isWin = profit > 0
         cycleErrorRef.current = { message: '', count: 0 }
         recordContractOutcome(signal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Automated Bot', accountType, quote: proposalRes.proposal })
-        recordAdaptiveOutcome(signal, { profit, stake: currentStakeRef.current, score: currentTarget.score, bot: 'Automated Bot' })
         recordSystemOutcome({ systemId: TRADING_SYSTEMS.AUTOMATED_BOT, accountId, profile: signal, outcome: { contractId: contractResult.contract_id, profit, stake: currentStakeRef.current, askPrice: proposalRes.proposal.ask_price, payout: proposalRes.proposal.payout, settledAt: Date.now() } })
         
         
