@@ -345,12 +345,11 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           const market = VOLATILITY_INDICES.find(name => SYMBOL_MAP[name] === signal.symbol)
           if (!market) { addLog('Rejected signal: unsupported market.'); continue }
           setSelectedMarket(market); setTradeType(signal.tradeType); setSubTradeType(signal.subTradeType || ''); setOption(signal.option); setPredictedDigit(String(signal.predictedDigit ?? predictedDigit)); setDurationValue(Number(signal.duration || durationValue)); setTimeframeUnit(signal.timeframeUnit || timeframeUnit); setDurationValue(Number(signal.duration || durationValue))
-          addLog(`Analysis signal received: ${market} | ${signal.tradeType} / ${signal.subTradeType || ''} / ${signal.option} | Thamira ${signal.setupScore || 0}/94`)
+          addLog(`Analysis signal received: ${market} | ${signal.tradeType} / ${signal.subTradeType || ''} / ${signal.option}`)
           const marketHistory = await wsRequest({ ticks_history: signal.symbol, count: 250, end: 'latest', style: 'ticks' })
           if (marketHistory.history?.prices?.length) tickHistoryRef.current = marketHistory.history.prices.map(Number).filter(Number.isFinite).slice(-500)
           else { addLog('Signal market history unavailable; waiting for a fresh signal.'); await new Promise(r => setTimeout(r, 500)); continue }
           proposalReq = buildProposal(signal, roundStake(currentStakeRef.current), currency)
-          setConfidenceScore(Number(signal.setupScore || signal.confidence || 0))
         } else {
           const symbol = SYMBOL_MAP[selectedMarket]
           const tradeStake = roundStake(currentStakeRef.current)
