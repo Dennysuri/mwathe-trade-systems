@@ -331,23 +331,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
 
         let independentOption = option
         if (!connectedMode) {
-          addLog('🔬 Analyzing market setup...')
-          let analysis
-
-          if (tradeType === 'Digits') {
-            analysis = analyzeDigitTrade(tickHistoryRef.current, predictedDigit, option, subTradeType)
-          } else {
-            analysis = analyzePriceTrade(tickHistoryRef.current)
-          }
-
-          if (option === 'Both') {
-            if (tradeType === 'Digits') independentOption = analysis.signal
-            else if (tradeType === 'Ups & Downs') independentOption = subTradeType === 'Higher/Lower' ? (analysis.signal === 'CALL' ? 'Higher' : 'Lower') : (analysis.signal === 'CALL' ? 'Rise' : 'Fall')
-            else if (tradeType === 'Vanillas') independentOption = analysis.signal === 'CALL' ? 'Call' : 'Put'
-            else if (tradeType === 'Multipliers' || tradeType === 'Turbos') independentOption = analysis.signal === 'CALL' ? 'Up' : 'Down'
-            else if (tradeType === 'Touch & No Touch') independentOption = analysis.confidence >= 70 ? 'Touch' : 'No Touch'
-          }
-
+          addLog('🔬 Evaluating the selected market with Denny Bots strategy...')
+          let analysis = { confidence: 0, signal: null, reasons: [] }
           const symbol=SYMBOL_MAP[selectedMarket]
           const candidateOptions=option==='Both'
             ? (subTradeType==='Over/Under'?['Over','Under']
@@ -385,7 +370,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           const minConf = Math.max(parseFloat(minConfidence) || 70, (consecutiveLossesRef.current >= 1 || sessionPLRef.current < -0.005) ? (tradeType === 'Digits' ? 82 : 80) : 0)
           if (analysis.confidence < minConf) {
             addLog(`⏸️ Setup score ${analysis.confidence} below threshold ${minConf}. No trade.`)
-            await new Promise(r => setTimeout(r, 1500))
+            await new Promise(r=>setTimeout(r,1500))
             continue
           }
 
@@ -393,7 +378,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         } else {
           addLog('Waiting for a fresh Analysis Tool signal...', true)
         }
-
         let proposalReq
         let executionSignal = null
         if (connectedMode) {
