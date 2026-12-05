@@ -30,15 +30,15 @@ test('base stake is restored only when cumulative ideal profit is recovered', ()
   assert.equal(next.stake, 1);
 });
 
-test('recovery sizes beyond the former 3x ceiling and leaves affordability to account risk controls', () => {
+test('configured martingale controls recovery sizing instead of forcing a full-deficit stake jump', () => {
   const ledger = { ...createRecoveryLedger(1), deficit: 5 };
   const next = nextRecoveryStake(ledger, { baseStake: 1, martingaleFactor: 2, netProfitPerUnit: 0.5 });
   assert.equal(next.allowed, true);
   assert.equal(next.requiredStake, 10);
-  assert.equal(next.stake, 10);
+  assert.equal(next.stake, 2);
 });
 
-test('martingale progression compounds from the current stake after a partial recovery win', () => {
+test('martingale progression compounds from the current stake after a loss', () => {
   const ledger = { ...createRecoveryLedger(1), deficit: 0.5 };
   const next = nextRecoveryStake(ledger, { baseStake: 1, currentStake: 2, martingaleFactor: 1.5, netProfitPerUnit: 0.8 });
   assert.equal(next.allowed, true);
