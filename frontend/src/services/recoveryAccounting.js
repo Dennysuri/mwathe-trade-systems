@@ -34,7 +34,8 @@ export function recordRecoveryOutcome(ledger, {
     actualProfit,
     deficit,
     settledTrades: current.settledTrades + 1,
-    recoveryTrades: deficit > 0 ? current.recoveryTrades + 1 : 0
+    recoveryTrades: deficit > 0 ? current.recoveryTrades + 1 : 0,
+    lastProfit: actual
   };
 }
 
