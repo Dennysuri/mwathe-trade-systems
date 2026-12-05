@@ -64,21 +64,88 @@ const signal = (systemId, market, profile, score, rationale, features) => {
   };
 };
 
-function evaluateDigitEvent(prices, profile, pipSize) {
-  const digits=prices.map(v=>lastDigit(v,pipSize)).filter(d=>Number.isInteger(d)&&d>=0&&d<=9);
-  if (digits.length<60) return null;
-  const target=Number(profile.predictedDigit);
-  const predicate=d=>profile.subTradeType==='Over/Under'
-    ? (profile.option==='Over'?d>target:d<target)
+function digitSeries(prices,pipSize) {
+  return prices.map(value=>lastDigit(value,pipSize)).filter(digit=>Number.isInteger(digit)&&digit>=0&&digit<=9);
+}
+function digitPredicate(profile,target) {
+  return digit=>profile.subTradeType==='Over/Under'
+    ? (profile.option==='Over'?digit>target:digit<target)
     : profile.subTradeType==='Matches/Differs'
-      ? (profile.option==='Matches'?d===target:d!==target)
-      : profile.option==='Even'?d%2===0:d%2===1;
-  const recent=digits.slice(-40), prior=digits.slice(-120,-40);
-  const p=recent.filter(predicate).length/recent.length;
-  const priorP=prior.length?prior.filter(predicate).length/prior.length:p;
-  const drift=Math.abs(p-priorP);
-  const edge=Math.abs(p-priorP);
-  return { observations:digits.length, recentRate:p, priorRate:priorP, drift, edge, latestDigit:digits.at(-1) };
+      ? (profile.option==='Matches'?digit===target:digit!==target)
+      : profile.option==='Even'?digit%2===0:digit%2===1;
+}
+function rateOf(values,predicate) {
+  return values.length?values.filter(predicate).length/values.length:0;
+}
+function binarySerialCorrelation(values) {
+  if(values.length<3)return 0;
+  const mean=avg(values),variance=values.reduce((sum,value)=>sum+(value-mean)**2,0);
+  if(variance<=Number.EPSILON)return 0;
+  let covariance=0;
+  for(let i=1;i<values.length;i++)covariance+=(values[i]-mean)*(values[i-1]-mean);
+  return Math.max(-0.8,Math.min(0.8,covariance/variance));
+}
+
+/** Analysis Tool: cross-market distribution shift with serial-dependence discount. */
+function evaluateAnalysisDigitEvent(prices,profile,pipSize) {
+  const digits=digitSeries(prices,pipSize);
+  if(digits.length<60)return null;
+  const target=Number(profile.predictedDigit),predicate=digitPredicate(profile,target);
+  const recent=digits.slice(-40),prior=digits.slice(-120,-40);
+  const recentRate=rateOf(recent,predicate),priorRate=prior.length?rateOf(prior,predicate):recentRate;
+  const indicators=recent.map(digit=>predicate(digit)?1:0);
+  const rho=binarySerialCorrelation(indicators);
+  const effectiveObservations=Math.max(1,Math.min(recent.length,Math.floor(recent.length*(1-rho)/(1+rho))));
+  const edge=recentRate-priorRate;
+  return {observations:digits.length,recentRate,priorRate,edge,drift:Math.abs(edge),
+    effectiveObservations,serialCorrelation:rho,latestDigit:digits.at(-1)};
+}
+
+/** Automated Bot: conditional next-digit Markov transition model. */
+function evaluateAutomatedDigitEvent(prices,profile,pipSize) {
+  const digits=digitSeries(prices,pipSize);
+  if(digits.length<60)return null;
+  const target=Number(profile.predictedDigit),predicate=digitPredicate(profile,target);
+  const current=digits.at(-1),transitions=[];
+  for(let i=0;i<digits.length-1;i++)if(digits[i]===current)transitions.push(digits[i+1]);
+  if(transitions.length<8)return null;
+  const conditionalRate=(transitions.filter(predicate).length+1)/(transitions.length+2);
+  const baselineRate=rateOf(digits.slice(-120),predicate);
+  const edge=conditionalRate-baselineRate;
+  return {observations:digits.length,transitionSamples:transitions.length,currentDigit:current,
+    conditionalRate,baselineRate,edge,drift:Math.abs(edge),persistence:1-Math.abs(edge)};
+}
+
+/** AutoD AI: digit-distribution anomaly and entropy-shift model. */
+function evaluateAutoDDigitEvent(prices,profile,pipSize) {
+  const digits=digitSeries(prices,pipSize);
+  if(digits.length<80)return null;
+  const recent=digits.slice(-30),prior=digits.slice(-110,-30);
+  if(prior.length<30)return null;
+  const distribution=values=>Array.from({length:10},(_,digit)=>rateOf(values,value=>value===digit));
+  const recentDistribution=distribution(recent),priorDistribution=distribution(prior);
+  const totalVariation=recentDistribution.reduce((sum,value,index)=>sum+Math.abs(value-priorDistribution[index]),0)/2;
+  const entropy=values=>-distribution(values).reduce((sum,p)=>p>0?sum+p*Math.log2(p):sum,0);
+  const target=Number(profile.predictedDigit),predicate=digitPredicate(profile,target);
+  const recentRate=rateOf(recent,predicate),priorRate=rateOf(prior,predicate);
+  const entropyShift=entropy(recent)-entropy(prior);
+  const edge=recentRate-priorRate;
+  return {observations:digits.length,recentRate,priorRate,edge,drift:totalVariation,
+    totalVariation,entropyShift,latestDigit:digits.at(-1)};
+}
+
+/** Denny Bots: selected-market local pattern persistence and run-state model. */
+function evaluateDennyDigitEvent(prices,profile,pipSize) {
+  const digits=digitSeries(prices,pipSize);
+  if(digits.length<60)return null;
+  const target=Number(profile.predictedDigit),predicate=digitPredicate(profile,target);
+  const recent=digits.slice(-40),prior=digits.slice(-80,-40);
+  const recentRate=rateOf(recent,predicate),priorRate=prior.length?rateOf(prior,predicate):recentRate;
+  let runLength=1;
+  for(let i=digits.length-2;i>=0&&digits[i]===digits.at(-1);i--)runLength++;
+  const edge=recentRate-priorRate;
+  return {observations:digits.length,recentRate,priorRate,edge,drift:Math.abs(edge),
+    runLength,latestDigit:digits.at(-1),targetEventNow:predicate(digits.at(-1))};
 }
 function directionalFeatures(prices) {
   const returns=prices.slice(1).map((v,i)=>v-prices[i]);
@@ -238,7 +305,7 @@ export function evaluateAnalysisTool(markets, profiles, { minObservations=80 } =
       };
       const gate=profileReady(profile); if(!gate.valid) continue;
       let evidence;
-      if(profile.tradeType==='Digits') evidence=evaluateDigitEvent(prices,profile,market.pipSize);
+      if(profile.tradeType==='Digits') evidence=evaluateAnalysisDigitEvent(prices,profile,market.pipSize);
       else if(profile.tradeType==='Accumulators') evidence=accumulatorStats(prices);
       else if(profile.tradeType==='Touch & No Touch') evidence=touchPathStats(prices,profile,market.tickTimes);
       else if(profile.tradeType==='Multipliers') evidence=multiplierStats(prices,profile.option);
@@ -308,7 +375,7 @@ export function evaluateAutomatedBot(market, profile) {
     return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,'Volatility-containment and range-survival accumulator model.',e);
   }
   if(profile.tradeType==='Digits'){
-    const e=evaluateDigitEvent(prices,profile,market.pipSize); if(!e)return null;
+    const e=evaluateAutomatedDigitEvent(prices,profile,market.pipSize); if(!e)return null;
     const persistence=1-e.drift;
     const score=30+Math.min(35,persistence*35)+Math.min(20,e.observations/10);
     return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,
@@ -362,7 +429,7 @@ export function evaluateAutoDAI(markets, profiles, { minObservations=100 } = {})
         evidence=accumulatorStats(prices);
         score=25+evidence.stability*30+Math.max(0,20-evidence.breachCount*5)+Math.max(0,15-evidence.meanAbs*1000);
       }else if(profile.tradeType==='Digits'){
-        evidence=evaluateDigitEvent(prices,profile,market.pipSize);if(!evidence)continue;
+        evidence=evaluateAutoDDigitEvent(prices,profile,market.pipSize);if(!evidence)continue;
         score=eventScore+Math.min(20,evidence.drift*150);
       }else{
         const dir=optionDirection(profile.option);if(!dir)continue;
@@ -413,7 +480,7 @@ export function evaluateDennyBots(market, profile) {
     return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,'Selected-market accumulator range-survival and volatility-stability model.',e);
   }
   if(profile.tradeType==='Digits'){
-    const e=evaluateDigitEvent(prices,profile,market.pipSize);if(!e)return null;
+    const e=evaluateDennyDigitEvent(prices,profile,market.pipSize);if(!e)return null;
     const consistency=1-Math.min(1,e.drift);
     const score=35+consistency*30+Math.min(20,e.observations/15);
     return signal(TRADING_SYSTEMS.DENNY_BOTS,market,profile,score,
