@@ -124,15 +124,21 @@ function evaluateAutomatedDigitEvent(prices,profile,pipSize) {
   const edge=conditionalRate-baselineRate;
   if (isOver) {
     if (!Number.isInteger(target) || target < 0 || target > 8) return null;
-    const conditionalLowerBound=wilsonLowerBound(successes,transitions.length);
+    const binaryOutcomes=transitions.map(digit=>predicate(digit)?1:0);
+    const serialCorrelation=binarySerialCorrelation(binaryOutcomes);
+    const effectiveObservations=Math.max(1,Math.min(transitions.length,
+      Math.floor(transitions.length*(1-serialCorrelation)/(1+serialCorrelation))));
+    if (effectiveObservations < 12) return null;
+    const effectiveSuccesses=Math.round((successes/transitions.length)*effectiveObservations);
+    const conditionalLowerBound=wilsonLowerBound(effectiveSuccesses,effectiveObservations);
     const confidenceLift=conditionalLowerBound-baselineRate;
-    // Require both a meaningful observed lift and a positive conservative
-    // lower bound over the recent unconditional event rate.
+    // Require both a meaningful observed lift and a conservative lower bound
+    // after discounting repeated/serially dependent outcomes.
     if (edge < 0.08 || confidenceLift < 0.03) return null;
     return {
-      observations:digits.length,transitionSamples:transitions.length,currentDigit:current,
-      targetDigit:target,successes,conditionalRate,conditionalLowerBound,
-      baselineRate,edge,confidenceLift,drift:edge
+      observations:digits.length,transitionSamples:transitions.length,effectiveObservations,
+      currentDigit:current,targetDigit:target,successes,conditionalRate,
+      conditionalLowerBound,baselineRate,edge,confidenceLift,serialCorrelation,drift:edge
     };
   }
   if(Math.abs(edge)<0.05)return null;
