@@ -102,17 +102,39 @@ function evaluateAnalysisDigitEvent(prices,profile,pipSize) {
     effectiveObservations,serialCorrelation:rho,latestDigit:digits.at(-1)};
 }
 
-/** Automated Bot: conditional next-digit Markov transition model. */
+/** Automated Bot: conditional next-digit model. Over requires a positive,
+ * quote-relevant direction of evidence; a negative edge must never be ranked
+ * as an Over opportunity merely because its absolute magnitude is large.
+ */
 function evaluateAutomatedDigitEvent(prices,profile,pipSize) {
+  const isOver = profile.subTradeType === 'Over/Under' && profile.option === 'Over';
+  const precision = Number(pipSize);
+  if (isOver && (!Number.isInteger(precision) || precision < 0 || precision > 10)) return null;
   const digits=digitSeries(prices,pipSize);
-  if(digits.length<60)return null;
+  if(digits.length<(isOver?120:60))return null;
   const target=Number(profile.predictedDigit),predicate=digitPredicate(profile,target);
   const current=digits.at(-1),transitions=[];
-  for(let i=0;i<digits.length-1;i++)if(digits[i]===current)transitions.push(digits[i+1]);
-  if(transitions.length<8)return null;
-  const conditionalRate=(transitions.filter(predicate).length+1)/(transitions.length+2);
+  const sample=digits.slice(-240);
+  for(let i=0;i<sample.length-1;i++)if(sample[i]===current)transitions.push(sample[i+1]);
+  const minimumSamples=isOver?20:8;
+  if(transitions.length<minimumSamples)return null;
+  const successes=transitions.filter(predicate).length;
+  const conditionalRate=(successes+1)/(transitions.length+2);
   const baselineRate=rateOf(digits.slice(-120),predicate);
   const edge=conditionalRate-baselineRate;
+  if (isOver) {
+    if (!Number.isInteger(target) || target < 0 || target > 8) return null;
+    const conditionalLowerBound=wilsonLowerBound(successes,transitions.length);
+    const confidenceLift=conditionalLowerBound-baselineRate;
+    // Require both a meaningful observed lift and a positive conservative
+    // lower bound over the recent unconditional event rate.
+    if (edge < 0.08 || confidenceLift < 0.03) return null;
+    return {
+      observations:digits.length,transitionSamples:transitions.length,currentDigit:current,
+      targetDigit:target,successes,conditionalRate,conditionalLowerBound,
+      baselineRate,edge,confidenceLift,drift:edge
+    };
+  }
   if(Math.abs(edge)<0.05)return null;
   return {observations:digits.length,transitionSamples:transitions.length,currentDigit:current,
     conditionalRate,baselineRate,edge,drift:Math.abs(edge),persistence:1-Math.abs(edge)};
@@ -380,10 +402,16 @@ export function evaluateAutomatedBot(market, profile) {
   }
   if(profile.tradeType==='Digits'){
     const e=evaluateAutomatedDigitEvent(prices,profile,market.pipSize); if(!e)return null;
-    const persistence=1-e.drift;
-    const score=30+Math.min(35,persistence*35)+Math.min(20,e.observations/10);
+    const isOver = profile.subTradeType==='Over/Under' && profile.option==='Over';
+    const score = isOver
+      ? 30 + Math.min(40, Math.max(0,e.edge)*100)
+        + Math.min(20, Math.max(0,e.confidenceLift)*100)
+        + Math.min(10, e.transitionSamples/10)
+      : 30+Math.min(35,(1-e.drift)*35)+Math.min(20,e.observations/10);
     return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,
-      'Automated Bot digit-distribution persistence model.',e);
+      isOver
+        ? 'Over-only conditional digit model; requires positive lift and a conservative evidence bound.'
+        : 'Automated Bot digit-distribution persistence model.',e);
   }
   const f=directionalFeatures(prices),dir=optionDirection(profile.option);
   if(!dir)return null;
