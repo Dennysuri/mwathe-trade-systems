@@ -201,7 +201,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           pipSizeBySymbolRef.current = {}
           liveTickCountRef.current = {}
           lastLiveAtRef.current = {}
-          liveTickTimesRef.current = {}
           historySeededRef.current = {}
           pendingLiveTicksRef.current = {}
           tickDataRef.current = {}
