@@ -175,3 +175,25 @@ test('engines do not emit a trade for a profile that is not mapped to a Deriv co
   assert.equal(evaluateAutomatedBot(market(),unsupported),null);
   assert.equal(evaluateDennyBots(market(),unsupported),null);
 });
+
+test('Automated Bot Over requires Deriv pip precision and a positive conditional edge',()=>{
+  const makePrices = (digits) => digits.map(digit=>100+digit/100);
+  const profile={tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:5,barrier:'5',duration:1,timeframeUnit:'Ticks'};
+  const favorableDigits=Array.from({length:120},(_,i)=>i%2===0?4:8);
+  favorableDigits.push(4);
+  const favorable=evaluateAutomatedBot({...market(),prices:makePrices(favorableDigits),pipSize:2},profile);
+  assert.ok(favorable);
+  assert.ok(favorable.features.edge>0.08);
+  assert.ok(favorable.features.conditionalLowerBound>favorable.features.baselineRate);
+  assert.ok(favorable.setupScore>70);
+  const adverseDigits=Array.from({length:120},(_,i)=>i%2===0?4:1);
+  adverseDigits.push(4);
+  assert.equal(evaluateAutomatedBot({...market(),prices:makePrices(adverseDigits),pipSize:2},profile),null);
+  assert.equal(evaluateAutomatedBot({...market(),prices:makePrices(favorableDigits),pipSize:undefined},profile),null);
+});
+
+test('Automated Bot Over rejects an impossible Over 9 barrier',()=>{
+  const prices=Array.from({length:180},(_,i)=>100+(i%10)/100);
+  const profile={tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:9,barrier:'9',duration:1,timeframeUnit:'Ticks'};
+  assert.equal(evaluateAutomatedBot({...market(),prices,pipSize:2},profile),null);
+});
