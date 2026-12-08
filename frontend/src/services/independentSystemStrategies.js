@@ -111,36 +111,68 @@ function evaluateAutomatedDigitEvent(prices,profile,pipSize) {
   const precision = Number(pipSize);
   if (isOver && (!Number.isInteger(precision) || precision < 0 || precision > 10)) return null;
   const digits=digitSeries(prices,pipSize);
-  if(digits.length<(isOver?120:60))return null;
+  if(digits.length<(isOver?5000:60))return null;
   const target=Number(profile.predictedDigit),predicate=digitPredicate(profile,target);
   const current=digits.at(-1),transitions=[];
+  if (isOver) {
+    if (!Number.isInteger(target) || target < 0 || target > 8) return null;
+
+    // Chronological split: fit only on the earlier 60%; the later 40% is a
+    // genuine holdout and is never used to estimate the current conditional rate.
+    const splitAt=Math.floor(digits.length*0.6);
+    const training=digits.slice(0,splitAt);
+    const holdout=digits.slice(splitAt);
+    for(let i=0;i<training.length-1;i++)if(training[i]===current)transitions.push(training[i+1]);
+    if(transitions.length<80)return null;
+
+    const successes=transitions.filter(predicate).length;
+    const conditionalRate=(successes+1)/(transitions.length+2);
+    const baselineRate=rateOf(training,predicate);
+    const trainingOutcomes=transitions.map(digit=>predicate(digit)?1:0);
+    const trainingCorrelation=binarySerialCorrelation(trainingOutcomes);
+    const effectiveObservations=Math.max(1,Math.min(transitions.length,
+      Math.floor(transitions.length*(1-trainingCorrelation)/(1+trainingCorrelation))));
+    if(effectiveObservations<60)return null;
+    const effectiveSuccesses=Math.round((successes/transitions.length)*effectiveObservations);
+    const conditionalLowerBound=wilsonLowerBound(effectiveSuccesses,effectiveObservations);
+    const edge=conditionalRate-baselineRate;
+    const confidenceLift=conditionalLowerBound-baselineRate;
+    if(edge<0.02||confidenceLift<0.01)return null;
+
+    // Replay the same fixed training rule against later unseen ticks for this
+    // exact current digit and barrier. Discount serially dependent holdout results.
+    const holdoutOutcomes=[];
+    for(let i=0;i<holdout.length-1;i++) {
+      if(holdout[i]===current) holdoutOutcomes.push(predicate(holdout[i+1])?1:0);
+    }
+    if(holdoutOutcomes.length<150)return null;
+    const holdoutRate=avg(holdoutOutcomes);
+    const holdoutCorrelation=binarySerialCorrelation(holdoutOutcomes);
+    const effectiveHoldout=Math.max(1,Math.min(holdoutOutcomes.length,
+      Math.floor(holdoutOutcomes.length*(1-holdoutCorrelation)/(1+holdoutCorrelation))));
+    if(effectiveHoldout<150)return null;
+    const effectiveHoldoutWins=Math.round(holdoutRate*effectiveHoldout);
+    const outOfSampleLowerBound=wilsonLowerBound(effectiveHoldoutWins,effectiveHoldout);
+    if(holdoutRate<0.93||outOfSampleLowerBound<0.90)return null;
+
+    return {
+      observations:digits.length,trainingSamples:transitions.length,effectiveObservations,
+      currentDigit:current,targetDigit:target,successes,conditionalRate,
+      conditionalLowerBound,baselineRate,edge,confidenceLift,trainingCorrelation,
+      outOfSampleTrades:holdoutOutcomes.length,outOfSampleWins:holdoutOutcomes.reduce((sum,value)=>sum+value,0),
+      outOfSampleWinRate:holdoutRate,outOfSampleEffectiveTrades:effectiveHoldout,
+      outOfSampleLowerBound,outOfSampleSerialCorrelation:holdoutCorrelation,drift:edge
+    };
+  }
+
+  if(digits.length<60)return null;
   const sample=digits.slice(-240);
   for(let i=0;i<sample.length-1;i++)if(sample[i]===current)transitions.push(sample[i+1]);
-  const minimumSamples=isOver?20:8;
-  if(transitions.length<minimumSamples)return null;
+  if(transitions.length<8)return null;
   const successes=transitions.filter(predicate).length;
   const conditionalRate=(successes+1)/(transitions.length+2);
   const baselineRate=rateOf(digits.slice(-120),predicate);
   const edge=conditionalRate-baselineRate;
-  if (isOver) {
-    if (!Number.isInteger(target) || target < 0 || target > 8) return null;
-    const binaryOutcomes=transitions.map(digit=>predicate(digit)?1:0);
-    const serialCorrelation=binarySerialCorrelation(binaryOutcomes);
-    const effectiveObservations=Math.max(1,Math.min(transitions.length,
-      Math.floor(transitions.length*(1-serialCorrelation)/(1+serialCorrelation))));
-    if (effectiveObservations < 12) return null;
-    const effectiveSuccesses=Math.round((successes/transitions.length)*effectiveObservations);
-    const conditionalLowerBound=wilsonLowerBound(effectiveSuccesses,effectiveObservations);
-    const confidenceLift=conditionalLowerBound-baselineRate;
-    // Require both a meaningful observed lift and a conservative lower bound
-    // after discounting repeated/serially dependent outcomes.
-    if (edge < 0.08 || confidenceLift < 0.03) return null;
-    return {
-      observations:digits.length,transitionSamples:transitions.length,effectiveObservations,
-      currentDigit:current,targetDigit:target,successes,conditionalRate,
-      conditionalLowerBound,baselineRate,edge,confidenceLift,serialCorrelation,drift:edge
-    };
-  }
   if(Math.abs(edge)<0.05)return null;
   return {observations:digits.length,transitionSamples:transitions.length,currentDigit:current,
     conditionalRate,baselineRate,edge,drift:Math.abs(edge),persistence:1-Math.abs(edge)};
