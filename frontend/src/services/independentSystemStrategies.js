@@ -116,14 +116,23 @@ function evaluateAutomatedDigitEvent(prices,profile,pipSize) {
   const current=digits.at(-1),transitions=[];
   if (isOver) {
     if (!Number.isInteger(target) || target < 0 || target > 8) return null;
+    const horizon=Number(profile.duration);
+    if(profile.timeframeUnit!=='Ticks'||!Number.isInteger(horizon)||horizon<1||horizon>10)return null;
+    const minimumEffectiveHoldout=Math.max(30,Math.ceil(150/horizon));
 
     // Chronological split: fit only on the earlier 60%; the later 40% is a
     // genuine holdout and is never used to estimate the current conditional rate.
     const splitAt=Math.floor(digits.length*0.6);
     const training=digits.slice(0,splitAt);
     const holdout=digits.slice(splitAt);
-    for(let i=0;i<training.length-1;i++)if(training[i]===current)transitions.push(training[i+1]);
-    if(transitions.length<80)return null;
+    let nextTrainingIndex=0;
+    for(let i=0;i+horizon<training.length;i++) {
+      if(i>=nextTrainingIndex&&training[i]===current) {
+        transitions.push(training[i+horizon]);
+        nextTrainingIndex=i+horizon;
+      }
+    }
+    if(transitions.length<Math.max(20,Math.ceil(80/horizon)))return null;
 
     const successes=transitions.filter(predicate).length;
     const conditionalRate=(successes+1)/(transitions.length+2);
@@ -132,7 +141,7 @@ function evaluateAutomatedDigitEvent(prices,profile,pipSize) {
     const trainingCorrelation=binarySerialCorrelation(trainingOutcomes);
     const effectiveObservations=Math.max(1,Math.min(transitions.length,
       Math.floor(transitions.length*(1-trainingCorrelation)/(1+trainingCorrelation))));
-    if(effectiveObservations<60)return null;
+    if(effectiveObservations<Math.max(20,Math.ceil(60/horizon)))return null;
     const effectiveSuccesses=Math.round((successes/transitions.length)*effectiveObservations);
     const conditionalLowerBound=wilsonLowerBound(effectiveSuccesses,effectiveObservations);
     const edge=conditionalRate-baselineRate;
@@ -142,21 +151,25 @@ function evaluateAutomatedDigitEvent(prices,profile,pipSize) {
     // Replay the same fixed training rule against later unseen ticks for this
     // exact current digit and barrier. Discount serially dependent holdout results.
     const holdoutOutcomes=[];
-    for(let i=0;i<holdout.length-1;i++) {
-      if(holdout[i]===current) holdoutOutcomes.push(predicate(holdout[i+1])?1:0);
+    let nextHoldoutIndex=0;
+    for(let i=0;i+horizon<holdout.length;i++) {
+      if(i>=nextHoldoutIndex&&holdout[i]===current) {
+        holdoutOutcomes.push(predicate(holdout[i+horizon])?1:0);
+        nextHoldoutIndex=i+horizon;
+      }
     }
-    if(holdoutOutcomes.length<150)return null;
+    if(holdoutOutcomes.length<minimumEffectiveHoldout)return null;
     const holdoutRate=avg(holdoutOutcomes);
     const holdoutCorrelation=binarySerialCorrelation(holdoutOutcomes);
     const effectiveHoldout=Math.max(1,Math.min(holdoutOutcomes.length,
       Math.floor(holdoutOutcomes.length*(1-holdoutCorrelation)/(1+holdoutCorrelation))));
-    if(effectiveHoldout<150)return null;
+    if(effectiveHoldout<minimumEffectiveHoldout)return null;
     const effectiveHoldoutWins=Math.round(holdoutRate*effectiveHoldout);
     const outOfSampleLowerBound=wilsonLowerBound(effectiveHoldoutWins,effectiveHoldout);
     if(holdoutRate<0.93||outOfSampleLowerBound<0.90)return null;
 
     return {
-      observations:digits.length,trainingSamples:transitions.length,effectiveObservations,
+      observations:digits.length,durationTicks:horizon,minimumEffectiveHoldout,trainingSamples:transitions.length,effectiveObservations,
       currentDigit:current,targetDigit:target,successes,conditionalRate,
       conditionalLowerBound,baselineRate,edge,confidenceLift,trainingCorrelation,
       outOfSampleTrades:holdoutOutcomes.length,outOfSampleWins:holdoutOutcomes.reduce((sum,value)=>sum+value,0),
