@@ -457,6 +457,15 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
       }
     }
     independentCandidates.sort((a,b)=>b.score-a.score)
+    if (isOverOnly && independentCandidates.length === 0) {
+      const waitingKey = 'over-holdout-waiting'
+      if (lastCalibrationNoticeRef.current !== waitingKey) {
+        addLog('Over research: waiting for a validated 90%+ out-of-sample opportunity.')
+        lastCalibrationNoticeRef.current = waitingKey
+      }
+    } else if (isOverOnly && lastCalibrationNoticeRef.current === 'over-holdout-waiting') {
+      lastCalibrationNoticeRef.current = ''
+    }
     if(independentCandidates[0]){
       setBestMarket(independentCandidates[0].marketName)
     }
