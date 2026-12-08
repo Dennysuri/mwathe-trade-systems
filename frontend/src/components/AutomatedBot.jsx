@@ -298,7 +298,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         wsRef.current.addEventListener('message', onMessage)
         wsRef.current.send(JSON.stringify({ ticks_history: sym, count: historyCount, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqId }))
       })
-      setTimeout(() => finish(false), 10000)
+      setTimeout(() => finish(false), historyCount === 5000 ? 30000 : 10000)
     })
   }
 
