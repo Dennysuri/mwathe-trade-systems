@@ -3,6 +3,7 @@ import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, Shi
 import { buildProposal, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { evaluateForwardCalibrationGate } from '../services/forwardCalibrationGate'
+import { evaluateOverExecutionEvidence } from '../services/overExecutionGate.js'
 import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
 import { validateProposalQuote } from '../services/derivContractValidation.js'
 import { evaluateAutomatedBot } from '../services/independentSystemStrategies.js'
@@ -280,6 +281,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         loadedCount++
         if (loadedCount >= totalMarkets) finish(completedCount === totalMarkets)
       }
+      const selected = researchConfigRef.current || {}
+      const historyCount = selected.tradeType === 'Digits' && selected.subTradeType === 'Over/Under' && selected.option === 'Over' ? 5000 : 250
       pendingMarkets.forEach(([,sym]) => {
         const reqId = reqIdRef.current++
         const onMessage = (event) => {
@@ -293,7 +296,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         }
         listeners.push({ handler: onMessage })
         wsRef.current.addEventListener('message', onMessage)
-        wsRef.current.send(JSON.stringify({ ticks_history: sym, count: 250, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqId }))
+        wsRef.current.send(JSON.stringify({ ticks_history: sym, count: historyCount, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqId }))
       })
       setTimeout(() => finish(false), 10000)
     })
@@ -550,6 +553,19 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           ? (quotePayout - quoteAsk) / quoteAsk : 0
         if (!Number.isFinite(quoteNetRate) || quoteNetRate <= 0) {
           throw new Error('Proposal rejected: no positive net winning return.')
+        }
+        const isOverProfile = signal.tradeType === 'Digits' && signal.subTradeType === 'Over/Under' && signal.option === 'Over'
+        if (isOverProfile) {
+          const overEvidence = evaluateOverExecutionEvidence(signal.features, proposalRes.proposal)
+          if (!overEvidence.allowed) {
+            const noticeKey = `over-evidence:${signal.symbol}:${signal.predictedDigit}:${overEvidence.reason}`
+            if (lastCalibrationNoticeRef.current !== noticeKey) {
+              addLog(`Over entry held: ${overEvidence.reason}`)
+              lastCalibrationNoticeRef.current = noticeKey
+            }
+            await new Promise(resolve => setTimeout(resolve, 1000))
+            continue
+          }
         }
         const riskAtQuotedStake = evaluateAccountRisk({
           balance: accountBalanceRef.current, sessionPL: sessionPLRef.current,
