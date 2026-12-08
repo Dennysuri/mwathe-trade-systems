@@ -11,7 +11,7 @@ import { recordSystemOutcome, summarizeSystemOutcomes } from '../services/system
 import { TRADING_SYSTEMS } from '../services/systemIntelligenceBoundary.js'
 import { getForwardContractCalibration, recordContractOutcome } from '../services/contractOutcomeIntelligence'
 import { evaluateAccountRisk } from '../services/adaptiveTradingIntelligence'
-import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
+import { appendTickBuffer, seedTickBuffer, MARKET_TICK_BUFFER_SIZE } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
@@ -64,7 +64,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const [researchCycle, setResearchCycle] = useState(null)
   
   const logRef = useRef(null); const wsRef = useRef(null); const isRunningRef = useRef(false); const reqIdRef = useRef(1)
-  const tickDataRef = useRef({}); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
+  const tickDataRef = useRef({}); const historyBufferLimitRef = useRef(MARKET_TICK_BUFFER_SIZE); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
   const totalTradesRef = useRef(0); const winsRef = useRef(0); const lossesRef = useRef(0)
   const recoveryLedgerRef = useRef(createRecoveryLedger(1))
   const historyLoadedRef = useRef(false)
@@ -150,7 +150,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
               if (symbol) {
                 const historyPipSize = Number(msg.pip_size ?? msg.history.pip_size)
                 if (Number.isInteger(historyPipSize) && historyPipSize >= 0 && historyPipSize <= 10) pipSizeBySymbolRef.current[symbol] = historyPipSize
-                tickDataRef.current[symbol] = seedTickBuffer(msg.history.prices, pendingLiveTicksRef.current[symbol] || [])
+                tickDataRef.current[symbol] = seedTickBuffer(msg.history.prices, pendingLiveTicksRef.current[symbol] || [], historyBufferLimitRef.current)
                 liveTickDataRef.current[symbol] = []
                 liveTickTimesRef.current[symbol] = liveTickTimesRef.current[symbol] || []
                 historySeededRef.current[symbol] = true
@@ -166,7 +166,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
               const tickAt=Date.now()
               liveTickTimesRef.current[symbol] = [...(liveTickTimesRef.current[symbol]||[]),tickAt].slice(-200)
               if (historySeededRef.current[symbol]) {
-                tickDataRef.current[symbol] = appendTickBuffer(tickDataRef.current[symbol], msg.tick.quote)
+                tickDataRef.current[symbol] = appendTickBuffer(tickDataRef.current[symbol], msg.tick.quote, historyBufferLimitRef.current)
                 liveTickDataRef.current[symbol] = appendTickBuffer(liveTickDataRef.current[symbol], msg.tick.quote)
                 lastLiveAtRef.current[symbol] = tickAt
                 liveTickCountRef.current[symbol] = (liveTickCountRef.current[symbol] || 0) + 1
@@ -283,6 +283,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
       }
       const selected = researchConfigRef.current || {}
       const historyCount = selected.tradeType === 'Digits' && selected.subTradeType === 'Over/Under' && selected.option === 'Over' ? 5000 : 250
+      historyBufferLimitRef.current = historyCount
       pendingMarkets.forEach(([,sym]) => {
         const reqId = reqIdRef.current++
         const onMessage = (event) => {
