@@ -195,6 +195,17 @@ test('Automated Bot Over requires Deriv pip precision and a positive conditional
   assert.equal(evaluateAutomatedBot({...market(),prices:makePrices(favorableDigits),pipSize:undefined},profile),null);
 });
 
+test('Automated Bot Over evaluates the selected tick horizon rather than always predicting the next tick',()=>{
+  const digits=Array.from({length:5000},(_,i)=>i%2===0?4:8);
+  digits.push(4);
+  const prices=digits.map(digit=>100+digit/100);
+  const profile={tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:5,barrier:'5',duration:1,timeframeUnit:'Ticks'};
+  const oneTick=evaluateAutomatedBot({...market(),prices,pipSize:2},profile);
+  const twoTicks=evaluateAutomatedBot({...market(),prices,pipSize:2},{...profile,duration:2});
+  assert.ok(oneTick?.features?.outOfSampleLowerBound>=0.90);
+  assert.equal(twoTicks,null);
+});
+
 test('Automated Bot Over rejects a historical edge that reverses in the unseen holdout',()=>{
   const training=Array.from({length:3000},(_,i)=>i%2===0?4:8);
   const holdout=Array.from({length:2000},(_,i)=>i%2===0?4:1);
