@@ -32,7 +32,7 @@ test('each system emits its own identity and independently evaluated result',()=
 });
 
 test('each system uses a distinct digit evidence model',()=>{
-  const digitPrices=Array.from({length:180},(_,i)=>100+((i<140?i%10:7+(i%3))/100));
+  const digitPrices=Array.from({length:181},(_,i)=>100+((i%2===0?4:8)/100));
   const digitMarket={...market(),prices:digitPrices,pipSize:2};
   const digitProfile={tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:4,barrier:'4',duration:1,timeframeUnit:'Ticks'};
   const analysis=evaluateAnalysisTool([digitMarket],[digitProfile])[0];
