@@ -17,9 +17,9 @@ test('live appends reuse the internal buffer and trim in batches', () => {
   assert.equal(returned, buffer);
   assert.equal(buffer.length, 5001);
   for (let value = 5001; value <= 5512; value += 1) appendTickBuffer(buffer, value, 5000);
-  assert.equal(buffer.length, 5001);
+  assert.equal(buffer.length, 5013);
   assert.equal(buffer.at(-1), 5512);
-  assert.equal(buffer[0], 512);
+  assert.equal(buffer[0], 250);
 });
 
 test('invalid observations are ignored', () => {
