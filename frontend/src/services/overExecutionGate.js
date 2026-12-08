@@ -14,12 +14,15 @@ export function evaluateOverExecutionEvidence(features = {}, quote = {}, {
   const effectiveTrades = Number(features.outOfSampleEffectiveTrades);
   const winRate = Number(features.outOfSampleWinRate);
   const lowerBound = Number(features.outOfSampleLowerBound);
+  const configuredMinimum = Number(features.minimumEffectiveHoldout);
+  const requiredSample = Number.isFinite(configuredMinimum)
+    ? Math.max(30, configuredMinimum) : minimumEffectiveTrades;
 
   if (!Number.isFinite(ask) || !Number.isFinite(payout) || ask <= 0 || payout <= ask) {
     return { allowed: false, reason: 'Invalid quote or no positive net payout.' };
   }
   if (!Number.isFinite(trades) || !Number.isFinite(effectiveTrades)
-      || effectiveTrades < minimumEffectiveTrades) {
+      || effectiveTrades < requiredSample) {
     return { allowed: false, reason: 'Insufficient independent holdout trades.' };
   }
   if (!Number.isFinite(winRate) || winRate < 0.93
