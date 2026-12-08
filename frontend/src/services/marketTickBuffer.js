@@ -16,7 +16,15 @@ export function seedTickBuffer(historicalPrices, pendingLiveTicks = [], maxSize 
 
 export function appendTickBuffer(buffer, quote, maxSize = MARKET_TICK_BUFFER_SIZE) {
   const value = Number(quote);
-  if (!Number.isFinite(value)) return Array.isArray(buffer) ? buffer : [];
+  const next = Array.isArray(buffer) ? buffer : [];
+  if (!Number.isFinite(value)) return next;
+
   const limit = Math.max(1, Math.floor(Number(maxSize) || MARKET_TICK_BUFFER_SIZE));
-  return [...finiteValues(buffer), value].slice(-limit);
+  // Buffers are internal mutable refs, not React state. Append in place and
+  // trim in batches so every live tick does not remap/copy up to 5,000 values.
+  // The temporary headroom is at most 5% (capped at 256 observations).
+  next.push(value);
+  const trimChunk = Math.max(1, Math.min(256, Math.floor(limit * 0.05)));
+  if (next.length >= limit + trimChunk) next.splice(0, trimChunk);
+  return next;
 }
