@@ -102,15 +102,88 @@ function evaluateAnalysisDigitEvent(prices,profile,pipSize) {
     effectiveObservations,serialCorrelation:rho,latestDigit:digits.at(-1)};
 }
 
-/** Automated Bot: conditional next-digit Markov transition model. */
+/** Automated Bot: conditional next-digit model. Over requires a positive,
+ * quote-relevant direction of evidence; a negative edge must never be ranked
+ * as an Over opportunity merely because its absolute magnitude is large.
+ */
 function evaluateAutomatedDigitEvent(prices,profile,pipSize) {
+  const isOver = profile.subTradeType === 'Over/Under' && profile.option === 'Over';
+  const precision = Number(pipSize);
+  if (isOver && (!Number.isInteger(precision) || precision < 0 || precision > 10)) return null;
   const digits=digitSeries(prices,pipSize);
-  if(digits.length<60)return null;
+  if(digits.length<(isOver?5000:60))return null;
   const target=Number(profile.predictedDigit),predicate=digitPredicate(profile,target);
   const current=digits.at(-1),transitions=[];
-  for(let i=0;i<digits.length-1;i++)if(digits[i]===current)transitions.push(digits[i+1]);
+  if (isOver) {
+    if (!Number.isInteger(target) || target < 0 || target > 8) return null;
+    const horizon=Number(profile.duration);
+    if(profile.timeframeUnit!=='Ticks'||!Number.isInteger(horizon)||horizon<1||horizon>10)return null;
+    const minimumEffectiveHoldout=Math.max(30,Math.ceil(150/horizon));
+
+    // Chronological split: fit only on the earlier 60%; the later 40% is a
+    // genuine holdout and is never used to estimate the current conditional rate.
+    const splitAt=Math.floor(digits.length*0.6);
+    const training=digits.slice(0,splitAt);
+    const holdout=digits.slice(splitAt);
+    let nextTrainingIndex=0;
+    for(let i=0;i+horizon<training.length;i++) {
+      if(i>=nextTrainingIndex&&training[i]===current) {
+        transitions.push(training[i+horizon]);
+        nextTrainingIndex=i+horizon;
+      }
+    }
+    if(transitions.length<Math.max(20,Math.ceil(80/horizon)))return null;
+
+    const successes=transitions.filter(predicate).length;
+    const conditionalRate=(successes+1)/(transitions.length+2);
+    const baselineRate=rateOf(training,predicate);
+    const trainingOutcomes=transitions.map(digit=>predicate(digit)?1:0);
+    const trainingCorrelation=binarySerialCorrelation(trainingOutcomes);
+    const effectiveObservations=Math.max(1,Math.min(transitions.length,
+      Math.floor(transitions.length*(1-trainingCorrelation)/(1+trainingCorrelation))));
+    if(effectiveObservations<Math.max(20,Math.ceil(60/horizon)))return null;
+    const effectiveSuccesses=Math.round((successes/transitions.length)*effectiveObservations);
+    const conditionalLowerBound=wilsonLowerBound(effectiveSuccesses,effectiveObservations);
+    const edge=conditionalRate-baselineRate;
+    const confidenceLift=conditionalLowerBound-baselineRate;
+    if(edge<0.02||confidenceLift<0.01)return null;
+
+    // Replay the same fixed training rule against later unseen ticks for this
+    // exact current digit and barrier. Discount serially dependent holdout results.
+    const holdoutOutcomes=[];
+    let nextHoldoutIndex=0;
+    for(let i=0;i+horizon<holdout.length;i++) {
+      if(i>=nextHoldoutIndex&&holdout[i]===current) {
+        holdoutOutcomes.push(predicate(holdout[i+horizon])?1:0);
+        nextHoldoutIndex=i+horizon;
+      }
+    }
+    if(holdoutOutcomes.length<minimumEffectiveHoldout)return null;
+    const holdoutRate=avg(holdoutOutcomes);
+    const holdoutCorrelation=binarySerialCorrelation(holdoutOutcomes);
+    const effectiveHoldout=Math.max(1,Math.min(holdoutOutcomes.length,
+      Math.floor(holdoutOutcomes.length*(1-holdoutCorrelation)/(1+holdoutCorrelation))));
+    if(effectiveHoldout<minimumEffectiveHoldout)return null;
+    const effectiveHoldoutWins=Math.round(holdoutRate*effectiveHoldout);
+    const outOfSampleLowerBound=wilsonLowerBound(effectiveHoldoutWins,effectiveHoldout);
+    if(holdoutRate<0.93||outOfSampleLowerBound<0.90)return null;
+
+    return {
+      observations:digits.length,durationTicks:horizon,minimumEffectiveHoldout,trainingSamples:transitions.length,effectiveObservations,
+      currentDigit:current,targetDigit:target,successes,conditionalRate,
+      conditionalLowerBound,baselineRate,edge,confidenceLift,trainingCorrelation,
+      outOfSampleTrades:holdoutOutcomes.length,outOfSampleWins:holdoutOutcomes.reduce((sum,value)=>sum+value,0),
+      outOfSampleWinRate:holdoutRate,outOfSampleEffectiveTrades:effectiveHoldout,
+      outOfSampleLowerBound,outOfSampleSerialCorrelation:holdoutCorrelation,drift:edge
+    };
+  }
+
+  if(digits.length<60)return null;
+  const sample=digits.slice(-240);
+  for(let i=0;i<sample.length-1;i++)if(sample[i]===current)transitions.push(sample[i+1]);
   if(transitions.length<8)return null;
-  const conditionalRate=(transitions.filter(predicate).length+1)/(transitions.length+2);
+  const successes=transitions.filter(predicate).length;
+  const conditionalRate=(successes+1)/(transitions.length+2);
   const baselineRate=rateOf(digits.slice(-120),predicate);
   const edge=conditionalRate-baselineRate;
   if(Math.abs(edge)<0.05)return null;
@@ -380,10 +453,16 @@ export function evaluateAutomatedBot(market, profile) {
   }
   if(profile.tradeType==='Digits'){
     const e=evaluateAutomatedDigitEvent(prices,profile,market.pipSize); if(!e)return null;
-    const persistence=1-e.drift;
-    const score=30+Math.min(35,persistence*35)+Math.min(20,e.observations/10);
+    const isOver = profile.subTradeType==='Over/Under' && profile.option==='Over';
+    const score = isOver
+      ? 30 + Math.min(40, Math.max(0,e.edge)*100)
+        + Math.min(20, Math.max(0,e.confidenceLift)*100)
+        + Math.min(10, e.transitionSamples/10)
+      : 30+Math.min(35,(1-e.drift)*35)+Math.min(20,e.observations/10);
     return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,
-      'Automated Bot digit-distribution persistence model.',e);
+      isOver
+        ? 'Over-only conditional digit model; requires positive lift and a conservative evidence bound.'
+        : 'Automated Bot digit-distribution persistence model.',e);
   }
   const f=directionalFeatures(prices),dir=optionDirection(profile.option);
   if(!dir)return null;

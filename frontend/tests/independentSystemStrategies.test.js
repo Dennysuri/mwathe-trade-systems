@@ -32,7 +32,10 @@ test('each system emits its own identity and independently evaluated result',()=
 });
 
 test('each system uses a distinct digit evidence model',()=>{
-  const digitPrices=Array.from({length:180},(_,i)=>100+((i<140?i%10:7+(i%3))/100));
+  const training=Array.from({length:3000},(_,i)=>[4,8,1,2,1,2,1,2,1,2][i%10]);
+  const holdout=Array.from({length:1960},(_,i)=>[4,8,1,2,1,2,1,2,1,2][i%10]);
+  const recent=Array.from({length:40},(_,i)=>i%2===0?4:8);
+  const digitPrices=[...training,...holdout,...recent,4].map(digit=>100+digit/100);
   const digitMarket={...market(),prices:digitPrices,pipSize:2};
   const digitProfile={tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:4,barrier:'4',duration:1,timeframeUnit:'Ticks'};
   const analysis=evaluateAnalysisTool([digitMarket],[digitProfile])[0];
@@ -40,7 +43,7 @@ test('each system uses a distinct digit evidence model',()=>{
   const autod=evaluateAutoDAI([digitMarket],[digitProfile],{minObservations:80})[0];
   const denny=evaluateDennyBots(digitMarket,digitProfile);
   assert.ok(analysis?.features?.effectiveObservations);
-  assert.ok(automated?.features?.transitionSamples);
+  assert.ok(automated?.features?.trainingSamples);
   assert.ok(autod?.features?.totalVariation!==undefined);
   assert.ok(denny?.features?.runLength);
 });
@@ -174,4 +177,46 @@ test('engines do not emit a trade for a profile that is not mapped to a Deriv co
   assert.deepEqual(evaluateAnalysisTool([market()],[unsupported]),[]);
   assert.equal(evaluateAutomatedBot(market(),unsupported),null);
   assert.equal(evaluateDennyBots(market(),unsupported),null);
+});
+
+test('Automated Bot Over requires Deriv pip precision and a positive conditional edge',()=>{
+  const makePrices = (digits) => digits.map(digit=>100+digit/100);
+  const profile={tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:5,barrier:'5',duration:1,timeframeUnit:'Ticks'};
+  const favorableDigits=Array.from({length:5000},(_,i)=>i%2===0?4:8);
+  favorableDigits.push(4);
+  const favorable=evaluateAutomatedBot({...market(),prices:makePrices(favorableDigits),pipSize:2},profile);
+  assert.ok(favorable);
+  assert.ok(favorable.features.edge>0.08);
+  assert.ok(favorable.features.conditionalLowerBound>favorable.features.baselineRate);
+  assert.ok(favorable.setupScore>70);
+  const adverseDigits=Array.from({length:5000},(_,i)=>i%2===0?4:1);
+  adverseDigits.push(4);
+  assert.equal(evaluateAutomatedBot({...market(),prices:makePrices(adverseDigits),pipSize:2},profile),null);
+  assert.equal(evaluateAutomatedBot({...market(),prices:makePrices(favorableDigits),pipSize:undefined},profile),null);
+});
+
+test('Automated Bot Over evaluates the selected tick horizon rather than always predicting the next tick',()=>{
+  const digits=Array.from({length:5000},(_,i)=>i%2===0?4:8);
+  digits.push(4);
+  const prices=digits.map(digit=>100+digit/100);
+  const profile={tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:5,barrier:'5',duration:1,timeframeUnit:'Ticks'};
+  const oneTick=evaluateAutomatedBot({...market(),prices,pipSize:2},profile);
+  const twoTicks=evaluateAutomatedBot({...market(),prices,pipSize:2},{...profile,duration:2});
+  assert.ok(oneTick?.features?.outOfSampleLowerBound>=0.90);
+  assert.equal(twoTicks,null);
+});
+
+test('Automated Bot Over rejects a historical edge that reverses in the unseen holdout',()=>{
+  const training=Array.from({length:3000},(_,i)=>i%2===0?4:8);
+  const holdout=Array.from({length:2000},(_,i)=>i%2===0?4:1);
+  holdout.push(4);
+  const prices=[...training,...holdout].map(digit=>100+digit/100);
+  const profile={tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:5,barrier:'5',duration:1,timeframeUnit:'Ticks'};
+  assert.equal(evaluateAutomatedBot({...market(),prices,pipSize:2},profile),null);
+});
+
+test('Automated Bot Over rejects an impossible Over 9 barrier',()=>{
+  const prices=Array.from({length:5000},(_,i)=>100+(i%10)/100);
+  const profile={tradeType:'Digits',subTradeType:'Over/Under',option:'Over',predictedDigit:9,barrier:'9',duration:1,timeframeUnit:'Ticks'};
+  assert.equal(evaluateAutomatedBot({...market(),prices,pipSize:2},profile),null);
 });
