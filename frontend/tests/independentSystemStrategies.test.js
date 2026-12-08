@@ -43,7 +43,7 @@ test('each system uses a distinct digit evidence model',()=>{
   const autod=evaluateAutoDAI([digitMarket],[digitProfile],{minObservations:80})[0];
   const denny=evaluateDennyBots(digitMarket,digitProfile);
   assert.ok(analysis?.features?.effectiveObservations);
-  assert.ok(automated?.features?.transitionSamples);
+  assert.ok(automated?.features?.trainingSamples);
   assert.ok(autod?.features?.totalVariation!==undefined);
   assert.ok(denny?.features?.runLength);
 });
