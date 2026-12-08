@@ -457,7 +457,7 @@ export function evaluateAutomatedBot(market, profile) {
     const score = isOver
       ? 30 + Math.min(40, Math.max(0,e.edge)*100)
         + Math.min(20, Math.max(0,e.confidenceLift)*100)
-        + Math.min(10, e.transitionSamples/10)
+        + Math.min(10, e.trainingSamples/10)
       : 30+Math.min(35,(1-e.drift)*35)+Math.min(20,e.observations/10);
     return signal(TRADING_SYSTEMS.AUTOMATED_BOT,market,profile,score,
       isOver
