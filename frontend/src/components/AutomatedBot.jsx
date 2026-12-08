@@ -63,7 +63,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const [researchCycle, setResearchCycle] = useState(null)
   
   const logRef = useRef(null); const wsRef = useRef(null); const isRunningRef = useRef(false); const reqIdRef = useRef(1)
-  const tickDataRef = useRef({}); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const currentStakeRef = useRef(1.00); const sessionPLRef = useRef(0.00)
+  const tickDataRef = useRef({}); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
   const totalTradesRef = useRef(0); const winsRef = useRef(0); const lossesRef = useRef(0)
   const recoveryLedgerRef = useRef(createRecoveryLedger(1))
   const historyLoadedRef = useRef(false)
@@ -199,6 +199,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           liveTickDataRef.current = {}
           liveTickTimesRef.current = {}
           pipSizeBySymbolRef.current = {}
+          lastOverEntryTickRef.current = {}
           liveTickCountRef.current = {}
           lastLiveAtRef.current = {}
           historySeededRef.current = {}
@@ -422,9 +423,16 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         : selectedConfig.subTradeType==='Call/Put'?['Call','Put']:[]) : [selectedConfig.option]
     const independentCandidates=[]
     const now=Date.now()
+    const isOverOnly = selectedConfig.tradeType==='Digits' && selectedConfig.subTradeType==='Over/Under' && selectedConfig.option==='Over'
     const freshMarkets=markets.filter(m=>m.lastLiveAt&&now-m.lastLiveAt>=0&&now-m.lastLiveAt<=5000&&Number(m.liveTicks)>=1&&(m.livePrices||[]).length>=1)
     setResearchMarketCount(freshMarkets.length)
     for(const market of freshMarkets){
+      const previousOverEntry = isOverOnly ? lastOverEntryTickRef.current[market.symbol] : null
+      if (previousOverEntry) {
+        const ticksSinceEntry = Number(market.liveTicks) - Number(previousOverEntry.liveTicks)
+        const sameFeedGeneration = ticksSinceEntry >= 0
+        if (sameFeedGeneration && (ticksSinceEntry < 3 || now - previousOverEntry.at < 1000)) continue
+      }
       for(const selectedOption of selectedOptions){
         const recentPrices=(market.prices||[]).slice(-21),recentMoves=recentPrices.slice(1).map((value,index)=>Math.abs(value-recentPrices[index]))
         const meanMove=recentMoves.reduce((sum,value)=>sum+value,0)/Math.max(1,recentMoves.length)
@@ -583,6 +591,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         if (!entryCheck.valid) { ; continue }
         
         const buyRes = await wsRequest({ buy: proposalRes.proposal.id, price: proposalRes.proposal.ask_price })
+        if (signal.tradeType==='Digits' && signal.subTradeType==='Over/Under' && signal.option==='Over') {
+          lastOverEntryTickRef.current[currentTarget.symbol] = { liveTicks: liveTickCountRef.current[currentTarget.symbol] || 0, at: Date.now() }
+        }
         addLog(`Trade opened: ${signal.market} — ${signal.option} — ${requestedStake.toFixed(2)}.`)
         
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
@@ -645,7 +656,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const startBot = () => {
     setValidationError(''); if (!balanceReady || accountBalanceRef.current === null || !Number.isFinite(accountBalanceRef.current)) { setValidationError('Waiting for the selected account balance to be confirmed.'); return }; if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }
     isRunningRef.current = true; setIsRunning(true); sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0
-    currentStakeRef.current = parseFloat(stake); recoveryLedgerRef.current = createRecoveryLedger(parseFloat(stake) || 1); hasLoggedScanningRef.current = false; reconnectAttemptsRef.current = 0
+    currentStakeRef.current = parseFloat(stake); recoveryLedgerRef.current = createRecoveryLedger(parseFloat(stake) || 1); lastOverEntryTickRef.current = {}; hasLoggedScanningRef.current = false; reconnectAttemptsRef.current = 0
     consecutiveLossesRef.current = 0
     lastCalibrationNoticeRef.current = ''
     balanceWaitLoggedRef.current = false
