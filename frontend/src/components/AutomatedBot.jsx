@@ -129,6 +129,11 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           if (wsRef.current !== ws) { ws.close(); return }
           connectionAttemptRef.current = false
           ws.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
+          // Match Analysis Tool: request all 13 history+live subscriptions as soon as the feed socket opens,
+          // rather than waiting for the research poll or trade loop to initiate the first preload.
+          historyLoadedRef.current = false
+          historyLoadInFlightRef.current = false
+          void loadAllHistory()
           reconnectAttemptsRef.current = 0
           if (isRunningRef.current) addLog('Deriv connection established; restoring market feeds.')
           // Keep settlement tracking attached across socket reconnects. A bought
