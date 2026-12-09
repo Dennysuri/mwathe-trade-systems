@@ -64,7 +64,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const [researchCycle, setResearchCycle] = useState(null)
   
   const logRef = useRef(null); const wsRef = useRef(null); const isRunningRef = useRef(false); const reqIdRef = useRef(1)
-  const tickDataRef = useRef({}); const historyBufferLimitRef = useRef(MARKET_TICK_BUFFER_SIZE); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
+  const tickDataRef = useRef({}); const historyBufferLimitRef = useRef(MARKET_TICK_BUFFER_SIZE); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const historySeededAtRef = useRef({}); const feedRetryAtRef = useRef({}); const marketSubscriptionIdsRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
   const totalTradesRef = useRef(0); const winsRef = useRef(0); const lossesRef = useRef(0)
   const recoveryLedgerRef = useRef(createRecoveryLedger(1))
   const historyLoadedRef = useRef(false)
@@ -154,6 +154,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
                 liveTickDataRef.current[symbol] = []
                 liveTickTimesRef.current[symbol] = liveTickTimesRef.current[symbol] || []
                 historySeededRef.current[symbol] = true
+                historySeededAtRef.current[symbol] = Date.now()
+                if (msg.subscription?.id) marketSubscriptionIdsRef.current[symbol] = msg.subscription.id
                 lastLiveAtRef.current[symbol] = 0
                 liveTickCountRef.current[symbol] = 0
                 delete pendingLiveTicksRef.current[symbol]
@@ -164,6 +166,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
               const tickPipSize = Number(msg.tick.pip_size)
               if (Number.isInteger(tickPipSize) && tickPipSize >= 0 && tickPipSize <= 10) pipSizeBySymbolRef.current[symbol] = tickPipSize
               const tickAt=Date.now()
+              if (msg.subscription?.id) marketSubscriptionIdsRef.current[symbol] = msg.subscription.id
               liveTickTimesRef.current[symbol] = [...(liveTickTimesRef.current[symbol]||[]),tickAt].slice(-200)
               if (historySeededRef.current[symbol]) {
                 tickDataRef.current[symbol] = appendTickBuffer(tickDataRef.current[symbol], msg.tick.quote, historyBufferLimitRef.current)
@@ -204,6 +207,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           liveTickCountRef.current = {}
           lastLiveAtRef.current = {}
           historySeededRef.current = {}
+          historySeededAtRef.current = {}
+          feedRetryAtRef.current = {}
+          marketSubscriptionIdsRef.current = {}
           pendingLiveTicksRef.current = {}
           tickDataRef.current = {}
           if (researchTimerRef.current) { clearInterval(researchTimerRef.current); researchTimerRef.current = null }
@@ -493,6 +499,35 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
     let active = true
     const ensureResearch = async () => {
       if (!active || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return
+      // Renew a market subscription that was acknowledged but stopped delivering ticks.
+      // This is per-market: healthy feeds remain untouched and keep scanning.
+      const now = Date.now()
+      let needsFeedReload = false
+      for (const [, symbol] of UNIQUE_MARKETS) {
+        if (!historySeededRef.current[symbol]) continue
+        const lastLiveAt = Number(lastLiveAtRef.current[symbol] || 0)
+        const seededAt = Number(historySeededAtRef.current[symbol] || now)
+        const feedAge = lastLiveAt ? now - lastLiveAt : now - seededAt
+        const lastRetryAt = Number(feedRetryAtRef.current[symbol] || 0)
+        if (feedAge < 12000 || now - lastRetryAt < 30000) continue
+        const socket = wsRef.current
+        const subscriptionId = marketSubscriptionIdsRef.current[symbol]
+        if (subscriptionId && socket?.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ forget: subscriptionId, req_id: reqIdRef.current++ }))
+        }
+        delete marketSubscriptionIdsRef.current[symbol]
+        delete historySeededAtRef.current[symbol]
+        delete lastLiveAtRef.current[symbol]
+        delete liveTickCountRef.current[symbol]
+        delete liveTickDataRef.current[symbol]
+        delete liveTickTimesRef.current[symbol]
+        delete tickDataRef.current[symbol]
+        delete pendingLiveTicksRef.current[symbol]
+        historySeededRef.current[symbol] = false
+        feedRetryAtRef.current[symbol] = now
+        needsFeedReload = true
+        addLog(`Refreshing stalled live feed for ${symbol}.`)
+      }
       // Start the history preload in the background. Each market becomes
       // researchable as soon as its own history and first live tick arrive;
       // one slow market must not block the other twelve.
