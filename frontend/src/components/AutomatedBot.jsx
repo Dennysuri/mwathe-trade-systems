@@ -528,6 +528,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         needsFeedReload = true
         addLog(`Refreshing stalled live feed for ${symbol}.`)
       }
+      if (needsFeedReload) historyLoadedRef.current = false
       // Start the history preload in the background. Each market becomes
       // researchable as soon as its own history and first live tick arrive;
       // one slow market must not block the other twelve.
