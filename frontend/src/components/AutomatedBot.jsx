@@ -272,7 +272,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         listeners.forEach(({ handler }) => wsRef.current?.removeEventListener('message', handler))
         historyLoadedRef.current = complete
         historyLoadInFlightRef.current = false
-        if (!complete) addLog(`Market data incomplete (${completedCount}/${totalMarkets}); waiting for feeds.`)
+        if (!complete) addLog(`Market history incomplete (${completedCount}/${totalMarkets}); failed or empty responses are listed above. Live feeds remain independently monitored.`)
         resolve()
       }
       if (totalMarkets === 0) return finish(true)
@@ -291,7 +291,14 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
             const msg = JSON.parse(event.data)
             if (msg.req_id === reqId && (msg.msg_type === 'history' || msg.error)) {
               wsRef.current?.removeEventListener('message', onMessage)
-              checkDone(msg.msg_type === 'history' && Array.isArray(msg.history?.prices) && msg.history.prices.length > 0)
+              const hasHistory = msg.msg_type === 'history' && Array.isArray(msg.history?.prices) && msg.history.prices.length > 0
+              if (msg.error) {
+                const reason = String(msg.error.message || msg.error.code || 'Deriv rejected the history request').slice(0, 140)
+                addLog(`Feed request failed for ${sym}: ${reason}.`)
+              } else if (!hasHistory) {
+                addLog(`Feed history empty for ${sym}; live subscription not yet researchable.`)
+              }
+              checkDone(hasHistory)
             }
           } catch (e) {}
         }
