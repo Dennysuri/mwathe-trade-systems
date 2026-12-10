@@ -1,0 +1,16 @@
+{
+  "name": "mwathe-persistent-trading-worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node src/server.js",
+    "check": "node --check src/server.js && node --check src/session-manager.js && node --check src/deriv-feed.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "redis": "^5.8.3",
+    "ws": "^8.18.3"
+  }
+}
