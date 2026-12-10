@@ -6,6 +6,8 @@ import { createSessionManager } from './session-manager.js'
 import { DerivFeed } from './deriv-feed.js'
 
 const port = Number(process.env.PORT || 8080)
+const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean))
+if (!allowedOrigins.size) throw new Error('ALLOWED_ORIGINS is required; configure exact HTTPS app origins')
 const redisUrl = process.env.REDIS_URL
 if (!redisUrl) throw new Error('REDIS_URL is required')
 if (!process.env.SESSION_ENCRYPTION_KEY) throw new Error('SESSION_ENCRYPTION_KEY is required')
@@ -47,7 +49,8 @@ const server = http.createServer((request, response) => {
 })
 const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 })
 server.on('upgrade', (request, socket, head) => {
-  if (request.url !== '/ws') return socket.destroy()
+  const origin = request.headers.origin
+  if (request.url !== '/ws' || !origin || !allowedOrigins.has(origin)) return socket.destroy()
   wss.handleUpgrade(request, socket, head, ws => wss.emit('connection', ws, request))
 })
 wss.on('connection', ws => {
