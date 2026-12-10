@@ -79,6 +79,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const accountBalanceRef = useRef(null)
   // Research runs on its own cadence and never waits for contract settlement.
   const latestResearchRef = useRef({ updatedAt: 0, candidates: [], marketCount: 0 })
+  // Learning summaries are unchanged between settlements; avoid reparsing the full localStorage ledger on every 1s scan.
+  const learningSummaryCacheRef = useRef(new Map())
   const researchInFlightRef = useRef(false)
   const researchTimerRef = useRef(null)
   const connectionActiveRef = useRef(false)
@@ -100,6 +102,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   useEffect(() => { if (!isRunning) { const s = parseFloat(stake) || 1.00; setCurrentStake(s); currentStakeRef.current = s } }, [stake, isRunning])
 
   useEffect(() => {
+    learningSummaryCacheRef.current.clear()
     accountBalanceRef.current = null; setAccountBalance(null); balanceWaitLoggedRef.current = false
     if (!token || !accountId) return
     connectionActiveRef.current = true
@@ -460,7 +463,12 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         const meanMove=recentMoves.reduce((sum,value)=>sum+value,0)/Math.max(1,recentMoves.length)
         const barrier=selectedConfig.tradeType==='Touch & No Touch'?(recentPrices.at(-1)>=recentPrices[0]?'+':'-')+(meanMove*3).toFixed(8):selectedConfig.subTradeType==='Higher/Lower'?(selectedOption==='Higher'?'+':'-')+(meanMove*2).toFixed(8):undefined
         const profile={...selectedConfig,option:selectedOption,symbol:market.symbol,barrier}
-        const learning=summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.AUTOMATED_BOT,accountId,profile})
+        const learningCacheKey = JSON.stringify([accountId, market.symbol, selectedConfig.tradeType, selectedConfig.subTradeType, selectedOption, selectedConfig.predictedDigit, selectedConfig.barrier, selectedConfig.duration, selectedConfig.timeframeUnit])
+        let learning = learningSummaryCacheRef.current.get(learningCacheKey)
+        if (learning === undefined) {
+          learning = summarizeSystemOutcomes({systemId:TRADING_SYSTEMS.AUTOMATED_BOT,accountId,profile})
+          learningSummaryCacheRef.current.set(learningCacheKey, learning)
+        }
         const decision=evaluateAutomatedBot(market,{...profile,learning})
         if(!decision)continue
         independentCandidates.push({
@@ -675,6 +683,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         cycleErrorRef.current = { message: '', count: 0 }
         recordContractOutcome(signal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Automated Bot', accountType, quote: proposalRes.proposal })
         recordSystemOutcome({ systemId: TRADING_SYSTEMS.AUTOMATED_BOT, accountId, profile: signal, outcome: { contractId: contractResult.contract_id, profit, stake: currentStakeRef.current, askPrice: proposalRes.proposal.ask_price, payout: proposalRes.proposal.payout, settledAt: Date.now() } })
+        learningSummaryCacheRef.current.clear()
         
         
         totalTradesRef.current += 1
