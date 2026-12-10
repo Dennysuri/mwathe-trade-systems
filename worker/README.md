@@ -9,6 +9,7 @@ This is the first backend foundation for moving Deriv market-feed ownership out 
 - Node.js 22 or newer.
 - `REDIS_URL`.
 - `SESSION_ENCRYPTION_KEY`: base64-encoded 32-byte key. Generate with `openssl rand -base64 32`.
+- `ALLOWED_ORIGINS`: comma-separated exact HTTPS origins allowed to open the worker WebSocket (for example, the production app origin and the approved preview origin).
 
 Deploy this directory as a background worker using the included Render Blueprint. Keep Redis private to the worker network where possible. Restrict the worker WebSocket endpoint with TLS and an application-level origin/access policy before production use.
 
