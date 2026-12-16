@@ -31,6 +31,7 @@ function startFeed(session) {
     session,
     onStatus: status => broadcast(session.id, { type: 'status', ...status }),
     onTick: tick => broadcast(session.id, { type: 'tick', tick }),
+    onHistory: history => broadcast(session.id, { type: 'history', history }),
     onBalance: balance => broadcast(session.id, { type: 'balance', balance }),
   })
   feeds.set(session.id, feed)
