@@ -58,11 +58,14 @@ export function createSessionManager(redis) {
 
     async list() {
       const sessions = []
-      for await (const key of redis.scanIterator({ MATCH: PREFIX + '*', COUNT: 100 })) {
-        const raw = await redis.get(key)
-        if (!raw) continue
-        const record = JSON.parse(raw)
-        sessions.push({ id: key.slice(PREFIX.length), ...record, token: decrypt(record.encryptedToken) })
+      // node-redis v5 scanIterator yields arrays of keys per SCAN page.
+      for await (const keys of redis.scanIterator({ MATCH: PREFIX + '*', COUNT: 100 })) {
+        for (const key of keys) {
+          const raw = await redis.get(key)
+          if (!raw) continue
+          const record = JSON.parse(raw)
+          sessions.push({ id: key.slice(PREFIX.length), ...record, token: decrypt(record.encryptedToken) })
+        }
       }
       return sessions
     },
