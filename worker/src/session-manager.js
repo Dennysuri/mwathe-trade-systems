@@ -29,12 +29,13 @@ function decrypt(value) {
 
 export function createSessionManager(redis) {
   return {
-    async create({ accountId, token, currency = 'USD' }) {
-      if (!accountId || !token) throw new Error('accountId and Deriv token are required')
+    async create({ accountId, ownerId, token, currency = 'USD' }) {
+      if (!accountId || !ownerId || !token) throw new Error('accountId, ownerId and Deriv token are required')
       const id = randomBytes(24).toString('base64url')
       const sessionKey = randomBytes(32).toString('base64url')
       const record = {
         accountId: String(accountId),
+        ownerId: String(ownerId),
         currency: String(currency),
         encryptedToken: encrypt(token),
         sessionKeyHash: createHash('sha256').update(sessionKey).digest('hex'),
@@ -42,7 +43,7 @@ export function createSessionManager(redis) {
         updatedAt: new Date().toISOString(),
       }
       await redis.set(PREFIX + id, JSON.stringify(record))
-      return { id, sessionKey, accountId: record.accountId, currency: record.currency }
+      return { id, sessionKey, accountId: record.accountId, ownerId: record.ownerId, currency: record.currency }
     },
 
     async authenticate(id, sessionKey) {
