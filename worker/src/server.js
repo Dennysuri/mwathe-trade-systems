@@ -1,9 +1,10 @@
 import http from 'node:http'
-import { randomUUID, timingSafeEqual } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { createClient } from 'redis'
 import WebSocket, { WebSocketServer } from 'ws'
 import { createSessionManager } from './session-manager.js'
 import { DerivFeed } from './deriv-feed.js'
+import { hasBootstrapSecret, findAuthorizedOptionsAccount } from './bootstrap-security.js'
 
 const port = Number(process.env.PORT || 8080)
 const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean))
@@ -56,9 +57,7 @@ async function readJson(request) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
 }
 function hasBootstrapAuth(request) {
-  const supplied = Buffer.from(request.headers['x-worker-bootstrap-secret'] || '')
-  const expected = Buffer.from(bootstrapSecret)
-  return supplied.length === expected.length && timingSafeEqual(supplied, expected)
+  return hasBootstrapSecret(request.headers['x-worker-bootstrap-secret'], bootstrapSecret)
 }
 const server = http.createServer(async (request, response) => {
   if (request.url === '/health' && request.method === 'GET') {
@@ -76,8 +75,7 @@ const server = http.createServer(async (request, response) => {
       })
       const accountsPayload = await accountsResponse.json()
       if (!accountsResponse.ok) return json(response, accountsResponse.status === 401 ? 401 : 403, { error: 'Deriv account verification failed' })
-      const accountRows = Array.isArray(accountsPayload.data) ? accountsPayload.data : accountsPayload.data ? [accountsPayload.data] : []
-      const account = accountRows.find(item => String(item.account_id || item.loginid || '') === accountId)
+      const account = findAuthorizedOptionsAccount(accountsPayload, accountId)
       if (!account) return json(response, 403, { error: 'Requested account is not authorized by this Deriv token' })
       const created = await sessions.create({
         accountId,
