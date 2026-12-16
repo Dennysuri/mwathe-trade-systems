@@ -10,7 +10,8 @@ class MemoryRedis {
   async del(key) { this.values.delete(key) }
   async *scanIterator({ MATCH }) {
     const prefix = MATCH.replace('*', '')
-    for (const key of this.values.keys()) if (key.startsWith(prefix)) yield key
+    const keys = [...this.values.keys()].filter(key => key.startsWith(prefix))
+    if (keys.length) yield keys
   }
 }
 
