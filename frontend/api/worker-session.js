@@ -15,6 +15,10 @@ export default async function handler(req, res) {
     return res.status(400).json({ error: 'Invalid OAuth handoff request' })
   }
 
+  let workerBase
+  try { workerBase = new URL(workerUrl) } catch { return res.status(503).json({ error: 'Worker URL is invalid' }) }
+  if (workerBase.protocol !== 'https:') return res.status(503).json({ error: 'Worker must be reachable over HTTPS' })
+
   try {
     const tokenResponse = await fetch('https://auth.deriv.com/oauth2/token', {
       method: 'POST',
