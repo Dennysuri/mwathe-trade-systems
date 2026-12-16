@@ -8,10 +8,11 @@ export const MARKETS = [
 const OTP_ENDPOINT = accountId => `https://api.derivws.com/trading/v1/options/accounts/${encodeURIComponent(accountId)}/otp`
 
 export class DerivFeed {
-  constructor({ session, onStatus = () => {}, onTick = () => {}, onBalance = () => {} }) {
+  constructor({ session, onStatus = () => {}, onTick = () => {}, onHistory = () => {}, onBalance = () => {} }) {
     this.session = session
     this.onStatus = onStatus
     this.onTick = onTick
+    this.onHistory = onHistory
     this.onBalance = onBalance
     this.socket = null
     this.retryTimer = null
@@ -53,6 +54,15 @@ export class DerivFeed {
         if (this.socket !== socket) return
         let message
         try { message = JSON.parse(raw.toString()) } catch { return }
+        if (message.msg_type === 'history' && message.history) {
+          const symbol = message.echo_req?.ticks_history
+          const prices = message.history.prices || []
+          const times = message.history.times || []
+          if (symbol && prices.length === times.length) {
+            this.onHistory({ symbol, prices, times, pip_size: message.pip_size })
+            this.onStatus({ state: 'history_received', symbol, ticks: prices.length })
+          }
+        }
         if (message.msg_type === 'tick' && message.tick?.symbol) this.onTick(message.tick)
         if (message.msg_type === 'balance' && message.balance) this.onBalance(message.balance)
         if (message.error) this.onStatus({ state: 'feed_error', message: message.error.message })
