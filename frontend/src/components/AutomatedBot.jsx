@@ -64,7 +64,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const [researchCycle, setResearchCycle] = useState(null)
   
   const logRef = useRef(null); const wsRef = useRef(null); const isRunningRef = useRef(false); const reqIdRef = useRef(1)
-  const tickDataRef = useRef({}); const historyBufferLimitRef = useRef(MARKET_TICK_BUFFER_SIZE); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const historySeededAtRef = useRef({}); const feedRetryAtRef = useRef({}); const marketSubscriptionIdsRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
+  const tickDataRef = useRef({}); const historyBufferLimitRef = useRef(MARKET_TICK_BUFFER_SIZE); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const historySeededAtRef = useRef({}); const feedRetryAtRef = useRef({}); const historyRequestAtRef = useRef({}); const marketSubscriptionIdsRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
   const totalTradesRef = useRef(0); const winsRef = useRef(0); const lossesRef = useRef(0)
   const recoveryLedgerRef = useRef(createRecoveryLedger(1))
   const historyLoadedRef = useRef(false)
@@ -214,6 +214,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           historySeededRef.current = {}
           historySeededAtRef.current = {}
           feedRetryAtRef.current = {}
+          historyRequestAtRef.current = {}
           marketSubscriptionIdsRef.current = {}
           pendingLiveTicksRef.current = {}
           tickDataRef.current = {}
@@ -268,59 +269,79 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
 
   const loadAllHistory = () => {
     if (historyLoadedRef.current || historyLoadInFlightRef.current) return Promise.resolve()
+    const socket = wsRef.current
+    if (!socket || socket.readyState !== WebSocket.OPEN) return Promise.resolve()
     historyLoadInFlightRef.current = true
     return new Promise((resolve) => {
-      if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { historyLoadInFlightRef.current = false; return resolve() }
       let loadedCount = 0
       let finished = false
       const listeners = []
       let completedCount = 0
-      const pendingMarkets = UNIQUE_MARKETS.filter(([, sym]) => !historySeededRef.current[sym])
+      const requestStartedAt = Date.now()
+      // Retry only markets whose previous history request has had time to fail.
+      // This prevents a timed-out 13-market batch from stacking duplicate
+      // ticks_history subscriptions every second while the research loop polls.
+      const pendingMarkets = UNIQUE_MARKETS.filter(([, sym]) =>
+        !historySeededRef.current[sym] &&
+        requestStartedAt - Number(historyRequestAtRef.current[sym] || 0) >= 30000
+      )
       const totalMarkets = pendingMarkets.length
-      const finish = (complete = false) => {
+      const allMarketsSeeded = () => UNIQUE_MARKETS.every(([, sym]) => Boolean(historySeededRef.current[sym]))
+      const finish = () => {
         if (finished) return
         finished = true
-        listeners.forEach(({ handler }) => wsRef.current?.removeEventListener('message', handler))
-        historyLoadedRef.current = complete
+        listeners.forEach(({ handler }) => socket.removeEventListener('message', handler))
+        historyLoadedRef.current = allMarketsSeeded()
         historyLoadInFlightRef.current = false
-        if (!complete) addLog(`Market history incomplete (${completedCount}/${totalMarkets}); failed or empty responses are listed above. Live feeds remain independently monitored.`)
+        if (totalMarkets > 0 && !historyLoadedRef.current) {
+          addLog(\`Market history incomplete (\${completedCount}/\${totalMarkets} requested); unavailable markets will retry without duplicating active subscriptions.\`)
+        }
         resolve()
       }
-      if (totalMarkets === 0) return finish(true)
-      const checkDone = success => {
-        if (success) completedCount++
+      if (totalMarkets === 0) {
+        historyLoadedRef.current = allMarketsSeeded()
+        historyLoadInFlightRef.current = false
+        return resolve()
+      }
+      const checkDone = () => {
         loadedCount++
-        if (loadedCount >= totalMarkets) finish(completedCount === totalMarkets)
+        if (loadedCount >= totalMarkets) finish()
       }
       const selected = researchConfigRef.current || {}
       const historyCount = selected.tradeType === 'Digits' && selected.subTradeType === 'Over/Under' && selected.option === 'Over' ? 5000 : 250
       historyBufferLimitRef.current = historyCount
-      pendingMarkets.forEach(([,sym]) => {
+      pendingMarkets.forEach(([, sym]) => {
         const reqId = reqIdRef.current++
+        historyRequestAtRef.current[sym] = requestStartedAt
         const onMessage = (event) => {
           try {
             const msg = JSON.parse(event.data)
             if (msg.req_id === reqId && (msg.msg_type === 'history' || msg.error)) {
-              wsRef.current?.removeEventListener('message', onMessage)
+              socket.removeEventListener('message', onMessage)
               const hasHistory = msg.msg_type === 'history' && Array.isArray(msg.history?.prices) && msg.history.prices.length > 0
               if (msg.error) {
                 const reason = String(msg.error.message || msg.error.code || 'Deriv rejected the history request').slice(0, 140)
-                addLog(`Feed request failed for ${sym}: ${reason}.`)
+                addLog(\`Feed request failed for \${sym}: \${reason}.\`)
               } else if (!hasHistory) {
-                addLog(`Feed history empty for ${sym}; live subscription not yet researchable.`)
+                addLog(\`Feed history empty for \${sym}; live subscription not yet researchable.\`)
               }
-              checkDone(hasHistory)
+              checkDone()
             }
           } catch (e) {}
         }
         listeners.push({ handler: onMessage })
-        wsRef.current.addEventListener('message', onMessage)
-        wsRef.current.send(JSON.stringify({ ticks_history: sym, count: historyCount, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqId }))
+        socket.addEventListener('message', onMessage)
+        try {
+          socket.send(JSON.stringify({ ticks_history: sym, count: historyCount, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqId }))
+        } catch (error) {
+          socket.removeEventListener('message', onMessage)
+          addLog(\`Feed request could not be sent for \${sym}; it will retry after the feed cooldown.\`)
+          checkDone()
+        }
       })
-      setTimeout(() => finish(false), historyCount === 5000 ? 30000 : 10000)
+      setTimeout(finish, historyCount === 5000 ? 30000 : 10000)
     })
   }
-
   const wsRequest = (request) => {
     return new Promise((resolve, reject) => {
       const socket = wsRef.current
