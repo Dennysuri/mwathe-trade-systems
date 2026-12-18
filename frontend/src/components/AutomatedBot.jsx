@@ -129,10 +129,31 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           if (wsRef.current !== ws) { ws.close(); return }
           connectionAttemptRef.current = false
           ws.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
-          // Match Analysis Tool: request all 13 history+live subscriptions as soon as the feed socket opens,
-          // rather than waiting for the research poll or trade loop to initiate the first preload.
-          historyLoadedRef.current = false
+          // Restore a recent full history window immediately, then attach fresh live
+          // subscriptions. Missing/stale markets still request their full history below.
+          const selected = researchConfigRef.current || {}
+          const historyCount = selected.tradeType === 'Digits' && selected.subTradeType === 'Over/Under' && selected.option === 'Over' ? 5000 : 250
+          historyBufferLimitRef.current = historyCount
+          const cachedSymbols = []
+          for (const [, symbol] of UNIQUE_MARKETS) {
+            try {
+              const cached = JSON.parse(localStorage.getItem(`mwathe:automated-history:v1:${accountId}:${symbol}`) || 'null')
+              if (!cached || Date.now() - Number(cached.savedAt) > 6 * 60 * 60 * 1000 || !Array.isArray(cached.prices) || cached.prices.length < historyCount) continue
+              tickDataRef.current[symbol] = seedTickBuffer(cached.prices, [], historyCount)
+              historySeededRef.current[symbol] = true
+              historySeededAtRef.current[symbol] = Date.now()
+              if (Number.isInteger(cached.pipSize) && cached.pipSize >= 0 && cached.pipSize <= 10) pipSizeBySymbolRef.current[symbol] = cached.pipSize
+              cachedSymbols.push(symbol)
+            } catch {}
+          }
+          historyLoadedRef.current = UNIQUE_MARKETS.every(([, symbol]) => Boolean(historySeededRef.current[symbol]))
           historyLoadInFlightRef.current = false
+          // Cached history is only a seed: every cached market must receive a
+          // fresh live tick before it can enter the candidate pool.
+          cachedSymbols.forEach(symbol => {
+            try { ws.send(JSON.stringify({ ticks: symbol, subscribe: 1, req_id: reqIdRef.current++ })) } catch {}
+          })
+          if (cachedSymbols.length) addLog(`Restored recent history for ${cachedSymbols.length}/13 markets; validating against fresh live ticks.`)
           void loadAllHistory()
           reconnectAttemptsRef.current = 0
           if (isRunningRef.current) addLog('Deriv connection established; restoring market feeds.')
@@ -156,6 +177,12 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
                 const historyPipSize = Number(msg.pip_size ?? msg.history.pip_size)
                 if (Number.isInteger(historyPipSize) && historyPipSize >= 0 && historyPipSize <= 10) pipSizeBySymbolRef.current[symbol] = historyPipSize
                 tickDataRef.current[symbol] = seedTickBuffer(msg.history.prices, pendingLiveTicksRef.current[symbol] || [], historyBufferLimitRef.current)
+                try {
+                  localStorage.setItem(`mwathe:automated-history:v1:${accountId}:${symbol}`, JSON.stringify({
+                    savedAt: Date.now(), pipSize: Number.isInteger(historyPipSize) ? historyPipSize : null,
+                    prices: tickDataRef.current[symbol]
+                  }))
+                } catch {}
                 liveTickDataRef.current[symbol] = []
                 liveTickTimesRef.current[symbol] = liveTickTimesRef.current[symbol] || []
                 historySeededRef.current[symbol] = true
@@ -757,7 +784,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
     lastCalibrationNoticeRef.current = ''
     balanceWaitLoggedRef.current = false
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake))
-    addLog(`Bot started — monitoring 13 markets. Selected: ${tradeType}${subTradeType ? ` / ${subTradeType}` : ''}. ${accountType === 'demo' ? 'Demo trades will validate this exact profile.' : 'Real entries require validated demo evidence for this contract setup.'}`); runTradeCycle()
+    latestResearchRef.current = { updatedAt: 0, candidates: [], marketCount: 0 }
+    addLog(`Bot started — analysing all 13 markets immediately. Selected: ${tradeType}${subTradeType ? ` / ${subTradeType}` : ''}. ${accountType === 'demo' ? 'Demo trades will validate this exact profile.' : 'Real entries require validated demo evidence for this contract setup.'}`)
+    runTradeCycle()
   }
 
   const stopBot = () => { isRunningRef.current = false; setIsRunning(false); addLog('New entries stopped; live research continues.') }
