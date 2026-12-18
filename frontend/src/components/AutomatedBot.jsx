@@ -294,7 +294,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         historyLoadedRef.current = allMarketsSeeded()
         historyLoadInFlightRef.current = false
         if (totalMarkets > 0 && !historyLoadedRef.current) {
-          addLog(\`Market history incomplete (\${completedCount}/\${totalMarkets} requested); unavailable markets will retry without duplicating active subscriptions.\`)
+          addLog(`Market history incomplete (${completedCount}/${totalMarkets} requested); unavailable markets will retry without duplicating active subscriptions.`)
         }
         resolve()
       }
@@ -322,9 +322,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
               if (hasHistory) completedCount++
               if (msg.error) {
                 const reason = String(msg.error.message || msg.error.code || 'Deriv rejected the history request').slice(0, 140)
-                addLog(\`Feed request failed for \${sym}: \${reason}.\`)
+                addLog(`Feed request failed for ${sym}: ${reason}.`)
               } else if (!hasHistory) {
-                addLog(\`Feed history empty for \${sym}; live subscription not yet researchable.\`)
+                addLog(`Feed history empty for ${sym}; live subscription not yet researchable.`)
               }
               checkDone()
             }
@@ -336,7 +336,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           socket.send(JSON.stringify({ ticks_history: sym, count: historyCount, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqId }))
         } catch (error) {
           socket.removeEventListener('message', onMessage)
-          addLog(\`Feed request could not be sent for \${sym}; it will retry after the feed cooldown.\`)
+          addLog(`Feed request could not be sent for ${sym}; it will retry after the feed cooldown.`)
           checkDone()
         }
       })
