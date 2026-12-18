@@ -319,6 +319,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
             if (msg.req_id === reqId && (msg.msg_type === 'history' || msg.error)) {
               socket.removeEventListener('message', onMessage)
               const hasHistory = msg.msg_type === 'history' && Array.isArray(msg.history?.prices) && msg.history.prices.length > 0
+              if (hasHistory) completedCount++
               if (msg.error) {
                 const reason = String(msg.error.message || msg.error.code || 'Deriv rejected the history request').slice(0, 140)
                 addLog(\`Feed request failed for \${sym}: \${reason}.\`)
