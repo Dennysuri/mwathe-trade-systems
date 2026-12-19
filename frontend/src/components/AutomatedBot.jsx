@@ -210,6 +210,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
                 feedFirstTickAtRef.current[symbol] = tickAt
                 addLog(`[${accountType === 'demo' ? 'DEMO' : 'REAL'}] ${symbol}: FIRST LIVE TICK RECEIVED (quote ${msg.tick.quote}).`)
               }
+              lastLiveAtRef.current[symbol] = tickAt
               liveTickTimesRef.current[symbol] = [...(liveTickTimesRef.current[symbol]||[]),tickAt].slice(-200)
               if (historySeededRef.current[symbol]) {
                 tickDataRef.current[symbol] = appendTickBuffer(tickDataRef.current[symbol], msg.tick.quote, historyBufferLimitRef.current)
