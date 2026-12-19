@@ -265,13 +265,22 @@ function rankOpportunity(strategies, config) {
   const momentum = strategies.find(s => s.family === 'momentum')?.metrics;
   const reversion = strategies.find(s => s.family === 'mean-reversion')?.metrics;
   const regime = strategies.find(s => s.family === 'volatility-regime')?.metrics;
+  const emaTrend = strategies.find(s => s.family === 'ema-trend')?.metrics;
+  const breakout = strategies.find(s => s.family === 'breakout-confirmation')?.metrics;
+  const pattern = strategies.find(s => s.family === 'chart-pattern')?.metrics;
   if (!momentum) return null;
   const direction = momentum.direction;
   const directionalAgreement = direction === 'up' ? momentum.upRate : direction === 'down' ? momentum.downRate : 0.5;
   const momentumStrength = Math.abs(momentum.momentum || 0) / Math.max(momentum.volatility || regime?.volatility || 0, Number.EPSILON);
   const rangeExtreme = Math.max(reversion?.rangePosition || 0.5, 1 - (reversion?.rangePosition || 0.5));
+  const emaAligned = emaTrend?.direction === direction && direction !== 'flat';
+  const emaConflict = emaTrend?.direction !== 'mixed' && direction !== 'flat' && emaTrend?.direction !== direction;
+  const breakoutAligned = breakout?.direction === direction && direction !== 'flat';
+  const breakoutConflict = breakout?.direction !== 'none' && direction !== 'flat' && breakout?.direction !== direction;
+  const patternConfirmed = Boolean(pattern?.confirmed && pattern?.direction === direction);
   const score = clamp(45 + Math.min(22, momentumStrength * 8) + Math.max(0, directionalAgreement - 0.5) * 70
-    + Math.max(0, rangeExtreme - 0.8) * 30, 0, 94);
+    + Math.max(0, rangeExtreme - 0.8) * 30 + (emaAligned ? 5 : 0) + (breakoutAligned ? 7 : 0)
+    + (patternConfirmed ? 4 : 0) - (emaConflict ? 10 : 0) - (breakoutConflict ? 18 : 0), 0, 94);
   let inferredOption;
   if (config.option && config.option !== 'Both') inferredOption = config.option;
   else if (config.tradeType === 'Ups & Downs') {
@@ -291,8 +300,12 @@ function rankOpportunity(strategies, config) {
   }
   return { option: inferredOption, direction, score: Math.round(score),
     supportingFamilies: strategies.map(s => s.family),
-    evidence: { directionalAgreement, momentumStrength, volatility: regime?.volatility ?? null, rangePosition: reversion?.rangePosition ?? null },
-    note: 'Relative multi-family setup score; not a calibrated probability.' };
+    evidence: { directionalAgreement, momentumStrength, volatility: regime?.volatility ?? null,
+      rangePosition: reversion?.rangePosition ?? null, emaDirection: emaTrend?.direction ?? 'unavailable',
+      emaAligned, emaConflict, breakoutDirection: breakout?.direction ?? 'unavailable',
+      breakoutAligned, breakoutConflict, pattern: pattern?.pattern ?? 'none',
+      patternConfirmed },
+    note: 'Relative multi-family setup score; EMA and confirmed structure are supporting evidence, not calibrated probabilities.' };
 }
 
 export async function evaluateStrategyEnsemble(prices, config = {}) {
@@ -304,7 +317,9 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
     conviction: null, decision: 'COLLECTING'
   };
   const jobs = config.tradeType === 'Digits'
-    ? [() => digitStrategies(clean, config)]
+    // Price structure is retained as context for digit contracts only. It does
+    // not vote on Over/Under, Matches/Differs or Even/Odd outcomes.
+    ? [() => digitStrategies(clean, config), () => marketStructureStrategies(clean)]
     : [() => contractSpecificStrategies(clean, config)];
   const strategyGroups = await Promise.all(jobs.map(run => Promise.resolve().then(run)));
   const strategies = strategyGroups.flat();
