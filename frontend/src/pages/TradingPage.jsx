@@ -164,13 +164,6 @@ export default function TradingPage() {
     navigate('/', { replace: true })
   }
 
-  const handleDisconnectAccount = () => {
-    accountConnectionGenerationRef.current += 1
-    if (accountSocketRef.current) { accountSocketRef.current.onclose = null; accountSocketRef.current.close(); accountSocketRef.current = null }
-    localStorage.removeItem('deriv_access_token')
-    setIsConnected(false); setBalance(null); setBalanceReady(false); setAccountId(''); setAccounts([])
-  }
-
   const handleSwitchAccount = () => {
     if (accounts.length === 0) return
     const targetType = accountType === 'demo' ? 'real' : 'demo'
