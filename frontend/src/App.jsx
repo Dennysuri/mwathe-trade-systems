@@ -59,7 +59,11 @@ function InstallAppPrompt() {
 }
 
 export default function App() {
-  useEffect(() => { pruneExpiredSystemOutcomes() }, [])
+  useEffect(() => {
+    pruneExpiredSystemOutcomes()
+    const expirySweep = window.setInterval(pruneExpiredSystemOutcomes, 60 * 1000)
+    return () => window.clearInterval(expirySweep)
+  }, [])
   return (
     <Router>
       <InstallAppPrompt />
