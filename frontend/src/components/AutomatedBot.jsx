@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, ShieldCheck, Zap } from 'lucide-react'
 import { buildProposal, VOLATILITY_MARKETS } from '../services/tradingCore'
-import { validateEntryWindow } from '../services/strategyIntelligence'
+import { validateEntryWindow, evaluateDigitHoldoutGate } from '../services/strategyIntelligence'
 import { evaluateForwardCalibrationGate } from '../services/forwardCalibrationGate'
 import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
 import { rankLiveStrategyUniverse } from '../services/strategyUniverse'
@@ -515,6 +515,18 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         if (!(quoteNetRate > 0)) {
           addLog('Quoted contract has no positive net return; new entries stopped.')
           isRunningRef.current = false; setIsRunning(false); break
+        }
+        if (signal.tradeType === 'Digits' && signal.subTradeType === 'Over/Under') {
+          const digitGate = evaluateDigitHoldoutGate(signal.evidence, proposalRes.proposal)
+          if (!digitGate.allowed) {
+            const noticeKey = `digit-holdout:${signal.symbol}:${digitGate.reason}`
+            if (lastCalibrationNoticeRef.current !== noticeKey) {
+              addLog(`Waiting for digit validation: ${digitGate.reason}`)
+              lastCalibrationNoticeRef.current = noticeKey
+            }
+            await new Promise(resolve => setTimeout(resolve, 1000))
+            continue
+          }
         }
         const riskAtQuotedStake = evaluateAccountRisk({
           balance: accountBalanceRef.current, sessionPL: sessionPLRef.current,
