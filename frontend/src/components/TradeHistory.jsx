@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { History, Trash2 } from 'lucide-react'
+import { Trash2 } from 'lucide-react'
 import { readTradeResults, subscribeTradeResults, TRADE_HISTORY_KEY } from '../services/appPreferences'
 
 export default function TradeHistory() {
