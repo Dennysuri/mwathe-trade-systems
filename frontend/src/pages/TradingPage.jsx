@@ -1,20 +1,18 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Menu, ArrowLeft, BarChart3, Signal, Bot, Cpu, Settings, Zap, History } from 'lucide-react'
+import { Menu, ArrowLeft, BarChart3, Signal, Bot, Cpu, Settings, Zap } from 'lucide-react'
 import AnalysisTool from '../components/AnalysisTool'
 import Signals from '../components/Signals'
 import DennyBots from '../components/DennyBots'
 import AutomatedBot from '../components/AutomatedBot'
 import AutoDAI from '../components/AutoDAI'
 import AppSettings from '../components/Settings'
-import TradeHistory from '../components/TradeHistory'
 import { readPreferences, subscribePreferences, unlockNotificationAudio } from '../services/appPreferences'
 
 const menuItems = [
   { name: 'Analysis Tool', icon: BarChart3, id: 'analysis' },
   { name: 'Signals', icon: Signal, id: 'signals' },
-  { name: 'Trade History', icon: History, id: 'history' },
   { name: 'Denny Bots', icon: Bot, id: 'denny' },
   { name: 'Automated Bot', icon: Zap, id: 'automated' },
   { name: 'The AutoD AI', icon: Cpu, id: 'autod' },
@@ -188,7 +186,6 @@ export default function TradingPage() {
     switch(activeSection) {
       case 'analysis': return null
       case 'signals': return <Signals signals={signals} onReset={handleResetSignals} />
-      case 'history': return <TradeHistory />
       case 'denny': return null
       case 'automated': return null
       case 'autod': return null
