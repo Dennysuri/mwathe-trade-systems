@@ -101,6 +101,26 @@ export function summarizeSystemOutcomes({ systemId, accountId, profile } = {}) {
 }
 
 /** Claim a broker contract's final settlement once per running session. */
+
+/** Permanently remove expired settled-trade rows from every system/account ledger. */
+export function pruneExpiredSystemOutcomes(storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  if (!storage) return [];
+  const cutoff = Date.now() - RETENTION_MS;
+  const active = [];
+  const keys = [];
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (key && key.startsWith('mwathe:') && key.endsWith(':outcomes:v1')) keys.push(key);
+  }
+  for (const key of keys) {
+    const rows = parseRows(storage.getItem(key));
+    const fresh = rows.filter(row => Number.isFinite(Number(row.settledAt)) && Number(row.settledAt) >= cutoff);
+    if (fresh.length !== rows.length) storage.setItem(key, JSON.stringify(fresh.slice(-MAX_ROWS)));
+    active.push(...fresh);
+  }
+  return active.sort((a, b) => Number(b.settledAt) - Number(a.settledAt));
+}
+
 export function claimContractSettlement(settledIds, contractId) {
   if (!(settledIds instanceof Set) || contractId === null || contractId === undefined || String(contractId)==='') return false;
   const id=String(contractId);
