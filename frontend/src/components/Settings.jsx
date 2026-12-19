@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Moon, Sun, Volume2, VolumeX, Wifi, WifiOff, RefreshCw, Contrast, Play } from 'lucide-react'
 import { readPreferences, savePreferences, subscribePreferences, unlockNotificationAudio, playTradeResultSound } from '../services/appPreferences'
+import TradeHistory from './TradeHistory'
 
 export default function Settings({ isConnected = false, accountId = '', onDisconnect }) {
   const [preferences, setPreferences] = useState(() => readPreferences())
@@ -59,6 +60,14 @@ export default function Settings({ isConnected = false, accountId = '', onDiscon
         <p className="font-medium text-sm mb-2">Test notification sound</p>
         <p className="text-mwathe-gray text-xs mb-3">Tap to unlock audio and hear a sample win tone.</p>
         <button onClick={async () => { if (await unlockNotificationAudio()) playTradeResultSound(1) }} disabled={!preferences.soundsEnabled} className="rounded-lg border border-gray-700 px-3 py-2 text-xs font-bold text-mwathe-skyblue disabled:opacity-40 inline-flex items-center gap-2"><Play size={14}/> Play test sound</button>
+      </section>
+
+      <section className="bg-mwathe-darkgray rounded-xl p-4 border border-gray-800">
+        <h3 className="font-semibold text-sm mb-3">Trade History</h3>
+        <p className="text-mwathe-gray text-xs mb-3">Settled wins and losses from all trading systems, including stake and execution time.</p>
+        <div className="h-[min(52vh,520px)] min-h-64 overflow-hidden rounded-lg">
+          <TradeHistory />
+        </div>
       </section>
 
       <section className="bg-mwathe-darkgray rounded-xl p-4 border border-gray-800">
