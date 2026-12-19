@@ -64,7 +64,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const [researchCycle, setResearchCycle] = useState(null)
   
   const logRef = useRef(null); const wsRef = useRef(null); const isRunningRef = useRef(false); const reqIdRef = useRef(1)
-  const tickDataRef = useRef({}); const historyBufferLimitRef = useRef(MARKET_TICK_BUFFER_SIZE); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const historySeededAtRef = useRef({}); const feedRetryAtRef = useRef({}); const feedFirstTickAtRef = useRef({}); const feedWatchdogRef = useRef(null); const historyRequestAtRef = useRef({}); const marketSubscriptionIdsRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
+  const tickDataRef = useRef({}); const historyBufferLimitRef = useRef(MARKET_TICK_BUFFER_SIZE); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const historySeededAtRef = useRef({}); const feedRetryAtRef = useRef({}); const feedFirstTickAtRef = useRef({}); const feedWatchdogRef = useRef(null); const marketSubscriptionRequestsRef = useRef({}); const historyRequestAtRef = useRef({}); const marketSubscriptionIdsRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
   const totalTradesRef = useRef(0); const winsRef = useRef(0); const lossesRef = useRef(0)
   const recoveryLedgerRef = useRef(createRecoveryLedger(1))
   const historyLoadedRef = useRef(false)
@@ -149,11 +149,14 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           latestResearchRef.current = { updatedAt: 0, candidates: [], marketCount: 0 }
           setResearchMarketCount(0); setResearchDiagnostics([]); setResearchCycle(null); setBestMarket('Scanning...')
           feedFirstTickAtRef.current = {}
+          marketSubscriptionRequestsRef.current = {}
           const accountLabel = accountType === 'demo' ? 'DEMO' : 'REAL'
           addLog(`[${accountLabel}] WebSocket connected. Requesting live ticks from all 13 markets; waiting for actual tick messages.`)
           for (const [, symbol] of UNIQUE_MARKETS) {
-            try { ws.send(JSON.stringify({ ticks: symbol, subscribe: 1, req_id: reqIdRef.current++ })) }
-            catch (error) { addLog(`[${accountLabel}] ${symbol}: LIVE SUBSCRIPTION SEND FAILED — ${String(error?.message || error).slice(0,100)}.`) }
+            const subscriptionReqId = reqIdRef.current++
+            marketSubscriptionRequestsRef.current[subscriptionReqId] = symbol
+            try { ws.send(JSON.stringify({ ticks: symbol, subscribe: 1, req_id: subscriptionReqId })) }
+            catch (error) { delete marketSubscriptionRequestsRef.current[subscriptionReqId]; addLog(`[${accountLabel}] ${symbol}: LIVE SUBSCRIPTION SEND FAILED — ${String(error?.message || error).slice(0,100)}.`) }
           }
           if (feedWatchdogRef.current) clearInterval(feedWatchdogRef.current)
           feedWatchdogRef.current = setInterval(() => {
@@ -183,6 +186,11 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           if (wsRef.current !== ws) return
           try {
             const msg = JSON.parse(event.data)
+            if (msg.error && msg.req_id && marketSubscriptionRequestsRef.current[msg.req_id]) {
+              const failedSymbol = marketSubscriptionRequestsRef.current[msg.req_id]
+              delete marketSubscriptionRequestsRef.current[msg.req_id]
+              addLog(`[${accountType === 'demo' ? 'DEMO' : 'REAL'}] ${failedSymbol}: LIVE SUBSCRIPTION REJECTED — ${String(msg.error.message || msg.error.code || 'Deriv error').slice(0,140)}.`)
+            }
             if (msg.msg_type === 'history' && msg.history?.prices) {
               const symbol = msg.history.symbol || msg.echo_req?.ticks_history
               if (symbol) {
