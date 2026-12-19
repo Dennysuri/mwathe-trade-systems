@@ -567,9 +567,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         const entryCheck = validateEntryWindow(signal, { maxSignalAgeMs: 1500, proposalBudgetMs: 300, minimumRemainingMs: 250 })
         if (!entryCheck.valid) { ; continue }
         
-        const executedStake = Number(currentStakeRef.current)
+        const requestedExecutionStake = Number(currentStakeRef.current)
         const buyRes = await wsRequest({ buy: proposalRes.proposal.id, price: proposalRes.proposal.ask_price })
-        const executedAt = Date.now()
+        const executedStake = Number(buyRes.buy?.buy_price ?? requestedExecutionStake)
+        const executedAt = Number(buyRes.buy?.purchase_time) > 0 ? Number(buyRes.buy.purchase_time) * 1000 : Date.now()
         addLog(`Trade opened: ${signal.market} — ${signal.option} — ${requestedStake.toFixed(2)}.`)
         if (signal.tradeType === 'Digits') {
           const evidence = signal.evidence || {}
