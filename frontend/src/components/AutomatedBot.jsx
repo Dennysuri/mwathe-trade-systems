@@ -487,8 +487,20 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
     const independentCandidates=[]
     const now=Date.now()
     const isOverOnly = selectedConfig.tradeType==='Digits' && selectedConfig.subTradeType==='Over/Under' && selectedConfig.option==='Over'
-    const freshMarkets=markets.filter(m=>m.lastLiveAt&&now-m.lastLiveAt>=0&&now-m.lastLiveAt<=5000&&Number(m.liveTicks)>=1&&(m.livePrices||[]).length>=1)
-    setResearchMarketCount(freshMarkets.length)
+    // Live-feed health is measured from received tick messages, independently
+    // of whether the separate historical snapshot has finished loading.
+    const freshLiveMarkets = markets.filter(m => {
+      const times = m.tickTimes || []
+      const latestTickAt = times.length ? Number(times[times.length - 1]) : 0
+      return latestTickAt > 0 && now - latestTickAt >= 0 && now - latestTickAt <= 15000
+    })
+    setResearchMarketCount(freshLiveMarkets.length)
+    // Strategy evaluation still requires a history buffer plus at least one
+    // recent live quote. A healthy live feed is counted even while history loads.
+    const freshMarkets = freshLiveMarkets.filter(m =>
+      (m.prices || []).length > 0 &&
+      ((m.livePrices || []).length > 0 || Number(m.liveTicks) > 0 || (pendingLiveTicksRef.current[m.symbol] || []).length > 0)
+    )
     for(const market of freshMarkets){
       const previousOverEntry = isOverOnly ? lastOverEntryTickRef.current[market.symbol] : null
       if (previousOverEntry) {
