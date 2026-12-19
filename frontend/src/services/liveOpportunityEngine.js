@@ -37,6 +37,7 @@ export async function rankLiveMarketOpportunities(markets, config = {}, {
     const report = await evaluateStrategyEnsemble(prices, {
       ...config,
       symbol: market.symbol,
+      pipSize: market.pipSize,
       barrier: config.tradeType === 'Digits' ? String(config.predictedDigit) : config.barrier
     });
     // Preserve the strongest observed setup for the internal comparison board even
@@ -58,6 +59,8 @@ export async function rankLiveMarketOpportunities(markets, config = {}, {
         : timeframeUnit === 'Minutes' ? duration * 60 : duration;
     const createdAt = now;
     const marketName = market.name || market.symbol;
+    const entryPrecision = Number.isInteger(Number(market.pipSize)) && Number(market.pipSize) >= 0 && Number(market.pipSize) <= 10
+      ? Number(market.pipSize) : null;
     const deltas = prices.slice(1).map((value, index) => value - prices[index]);
     const averageMove = deltas.length ? deltas.reduce((sum, value) => sum + Math.abs(value), 0) / deltas.length : 0;
     const isDown = ['Fall', 'Lower', 'Down', 'Put', 'No Touch'].includes(candidate.option);
@@ -79,7 +82,12 @@ export async function rankLiveMarketOpportunities(markets, config = {}, {
       barrierMode: needsBarrier ? ((candidate.barrier || config.barrier) ? 'fixed' : 'volatility-multiple') : null,
       barrierMultiple: needsBarrier ? (config.tradeType === 'Touch & No Touch' ? 3 : 2) : null,
       entryPoint,
-      entryDigit: config.tradeType === 'Digits' ? Number(String(entryPoint).split('.').at(-1).slice(-1)) : undefined,
+      entryDigit: config.tradeType === 'Digits'
+        ? Number(entryPrecision === null
+          ? String(entryPoint).split('.').at(-1).slice(-1)
+          : Number(entryPoint).toFixed(entryPrecision).split('.').at(-1).slice(-1))
+        : undefined,
+      pipSize: entryPrecision ?? undefined,
       duration,
       timeframeUnit,
       contractTimeframe: `${duration} ${timeframeUnit}`,
