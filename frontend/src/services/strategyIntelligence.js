@@ -312,3 +312,41 @@ export function evaluateExpectedValue({ winProbability, netProfitOnWin, lossOnLo
   return { valid: true, lowerBound, breakEvenProbability, expectedValue,
     positive: expectedValue > 0 && lowerBound > breakEvenProbability };
 }
+
+/**
+ * Require the chronological digit holdout's conservative lower bound to clear
+ * the actual Deriv quote's break-even rate plus a safety margin.
+ */
+export function evaluateDigitHoldoutGate(evidence = {}, quote = {}, {
+  minimumSamples = 50,
+  safetyMargin = 0.02
+} = {}) {
+  const sampleSize = Number(evidence.holdoutSamples);
+  const probabilityLowerBound = Number(evidence.holdoutLowerBound);
+  const askPrice = Number(quote.ask_price ?? quote.askPrice);
+  const payout = Number(quote.payout);
+  if (!Number.isFinite(sampleSize) || sampleSize < minimumSamples) {
+    return { allowed: false, reason: `Chronological holdout is incomplete (${Number.isFinite(sampleSize) ? sampleSize : 0}/${minimumSamples}).` };
+  }
+  if (!Number.isFinite(askPrice) || !Number.isFinite(payout) || askPrice <= 0 || payout <= askPrice) {
+    return { allowed: false, reason: 'The live quote has no valid positive net payout.' };
+  }
+  if (!Number.isFinite(probabilityLowerBound) || probabilityLowerBound < 0 || probabilityLowerBound > 1) {
+    return { allowed: false, reason: 'The chronological holdout has no valid conservative probability bound.' };
+  }
+  const breakEvenProbability = askPrice / payout;
+  const requiredProbability = breakEvenProbability + Math.max(0, Number(safetyMargin) || 0);
+  const expectedProfitAtLowerBound = probabilityLowerBound * (payout - askPrice)
+    - (1 - probabilityLowerBound) * askPrice;
+  const allowed = probabilityLowerBound > requiredProbability && expectedProfitAtLowerBound > 0;
+  return {
+    allowed,
+    reason: allowed ? 'Holdout clears quote break-even and safety margin.'
+      : 'Chronological holdout does not clear quote break-even plus the safety margin.',
+    sampleSize,
+    probabilityLowerBound,
+    breakEvenProbability,
+    requiredProbability,
+    expectedProfitAtLowerBound
+  };
+}
