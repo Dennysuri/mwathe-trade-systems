@@ -36,6 +36,16 @@ test('price ensemble includes EMA alignment and confirmed chart-structure diagno
   assert.equal(report.tradable, false);
 });
 
+test('breakout confirmation compares the final two observations with a prior range that excludes both', async () => {
+  const prices = Array.from({ length: 100 }, (_, i) => i < 98 ? 100 + Math.sin(i / 3) * 0.02 : 102 + (i - 98) * 0.02);
+  const report = await evaluateStrategyEnsemble(prices, {
+    tradeType: 'Ups & Downs', subTradeType: 'Rise/Fall', option: 'Both'
+  });
+  const breakout = report.strategies.find(item => item.family === 'breakout-confirmation');
+  assert.equal(breakout.metrics.direction, 'up');
+  assert.equal(breakout.metrics.confirmationCloses, 2);
+});
+
 test('digit ensemble includes price-structure context without replacing digit-specific outcome evidence', async () => {
   const prices = Array.from({ length: 300 }, (_, i) => 100 + (i % 10) / 100);
   const report = await evaluateStrategyEnsemble(prices, {
