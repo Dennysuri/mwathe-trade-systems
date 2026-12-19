@@ -199,7 +199,7 @@ export default function TradingPage() {
       case 'denny': return null
       case 'automated': return null
       case 'autod': return null
-      case 'settings': return <AppSettings isConnected={isConnected} accountId={accountId} onDisconnect={handleDisconnectAccount} />
+      case 'settings': return <AppSettings isConnected={isConnected} accountId={accountId} onDisconnect={handleBackToDashboard} />
       default: return null
     }
   }
