@@ -24,11 +24,10 @@ export default function Settings({ isConnected = false, accountId = '', onDiscon
     savePreferences({ theme })
     document.documentElement.dataset.theme = theme
   }
-  const toggleSounds = () => {
-    unlockNotificationAudio()
+  const toggleSounds = async () => {
     const enabled = !preferences.soundsEnabled
     savePreferences({ soundsEnabled: enabled })
-    if (enabled) playTradeResultSound(1)
+    if (enabled && await unlockNotificationAudio()) playTradeResultSound(1)
   }
 
   return (
@@ -64,7 +63,7 @@ export default function Settings({ isConnected = false, accountId = '', onDiscon
       <section className="bg-mwathe-darkgray rounded-xl p-4 border border-gray-800">
         <p className="font-medium text-sm mb-2">Test notification sound</p>
         <p className="text-mwathe-gray text-xs mb-3">Tap to unlock audio and hear a sample win tone.</p>
-        <button onClick={() => { unlockNotificationAudio(); playTradeResultSound(1) }} disabled={!preferences.soundsEnabled} className="rounded-lg border border-gray-700 px-3 py-2 text-xs font-bold text-mwathe-skyblue disabled:opacity-40 inline-flex items-center gap-2"><Play size={14}/> Play test sound</button>
+        <button onClick={async () => { if (await unlockNotificationAudio()) playTradeResultSound(1) }} disabled={!preferences.soundsEnabled} className="rounded-lg border border-gray-700 px-3 py-2 text-xs font-bold text-mwathe-skyblue disabled:opacity-40 inline-flex items-center gap-2"><Play size={14}/> Play test sound</button>
       </section>
 
       <section className="bg-mwathe-darkgray rounded-xl p-4 border border-gray-800">
