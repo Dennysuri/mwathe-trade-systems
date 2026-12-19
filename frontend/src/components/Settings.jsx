@@ -9,14 +9,9 @@ export default function Settings({ isConnected = false, accountId = '', onDiscon
     const applyTheme = () => { document.documentElement.dataset.theme = readPreferences().theme }
     applyTheme()
     window.addEventListener('storage', applyTheme)
-    const unlock = () => unlockNotificationAudio()
-    window.addEventListener('pointerdown', unlock, { once: true, capture: true })
-    window.addEventListener('keydown', unlock, { once: true, capture: true })
     return () => {
       unsubscribe()
       window.removeEventListener('storage', applyTheme)
-      window.removeEventListener('pointerdown', unlock, true)
-      window.removeEventListener('keydown', unlock, true)
     }
   }, [])
 
