@@ -6,6 +6,7 @@ class MemoryStorage {
   values=new Map();
   getItem(key){return this.values.get(key)??null}
   setItem(key,value){this.values.set(key,String(value))}
+  removeItem(key){this.values.delete(key)}
   get length(){return this.values.size}
   key(index){return [...this.values.keys()][index] ?? null}
 }
