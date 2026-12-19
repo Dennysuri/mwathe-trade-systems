@@ -56,7 +56,7 @@ html[data-theme='light'] .text-gray-400,
 html[data-theme='light'] .text-mwathe-gray { color: #536174 !important; }
 html[data-theme='light'] .border-gray-800,
 html[data-theme='light'] .border-gray-700 { border-color: #d5dce5 !important; }
-html[data-theme='light'] .hover\\:bg-gray-950:hover { background-color: #e8edf3 !important; }
+html[data-theme='light'] [class~="hover:bg-gray-950"]:hover { background-color: #e8edf3 !important; }
 
 html[data-theme='contrast'], html[data-theme='contrast'] body, html[data-theme='contrast'] #root {
   background-color: #000 !important;
