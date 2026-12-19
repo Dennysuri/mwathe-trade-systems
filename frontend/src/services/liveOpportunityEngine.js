@@ -94,7 +94,8 @@ export async function rankLiveMarketOpportunities(markets, config = {}, {
       createdAt,
       expiryEpoch: Math.floor(createdAt / 1000) + Math.max(1, durationSeconds),
       setupScore: candidate.score,
-      confidence: candidate.score
+      confidence: candidate.score,
+      evidence: candidate.evidence || null
     };
     return { symbol: market.symbol, marketName, score: candidate.score, qualified: Boolean(report.candidate), report, signal };
   }));
