@@ -503,42 +503,26 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         balanceWaitLoggedRef.current = false
         setBestMarket(currentTarget.marketName); setConfluenceScore(currentTarget.score)
         
-        // Reprice a bounded number of times because payout can vary with stake.
-        // Do not mutate the live stake until one quote agrees with its recovery size.
-        let requestedStake = roundStake(currentStakeRef.current)
-        let proposalRes = null
-        let quoteRecovery = null
-        let quoteConverged = false
-        for (let quoteAttempt = 0; quoteAttempt < 3; quoteAttempt++) {
-          proposalRes = await wsRequest(buildProposal(signal, requestedStake))
-          if (!isRunningRef.current) break
-          const quoteAsk = Number(proposalRes.proposal?.ask_price)
-          const quotePayout = Number(proposalRes.proposal?.payout)
-          const quoteNetRate = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : 0
-          quoteRecovery = nextRecoveryStake(recoveryLedgerRef.current, {
-            baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
-            netProfitPerUnit: quoteNetRate
-          })
-          if (!quoteRecovery.allowed) {
-            addLog('Recovery limit reached; no further entry will be placed.')
-            isRunningRef.current = false; setIsRunning(false); break
-          }
-          if (Math.abs(quoteRecovery.stake - requestedStake) < 0.01) {
-            quoteConverged = true
-            break
-          }
-          const riskAtRecoveryStake = evaluateAccountRisk({ balance: accountBalanceRef.current, sessionPL: sessionPLRef.current, targetProfit, stopLoss, nextStake: quoteRecovery.stake })
-          if (!riskAtRecoveryStake.allowEntry) {
-            addLog('Recovery stake exceeds the account risk limit; trading stopped.')
-            isRunningRef.current = false; setIsRunning(false); break
-          }
-          requestedStake = roundStake(quoteRecovery.stake)
-        }
+        // The stake was calculated once after the previous settlement. Quote
+        // validation must not apply martingale a second time or replace it with
+        // a quote-derived deficit stake.
+        const requestedStake = roundStake(currentStakeRef.current)
+        const proposalRes = await wsRequest(buildProposal(signal, requestedStake))
         if (!isRunningRef.current) break
-        if (!quoteConverged || !proposalRes?.proposal || !quoteRecovery) {
-          
-          await new Promise(resolve => setTimeout(resolve, 500))
-          continue
+        const quoteAsk = Number(proposalRes.proposal?.ask_price)
+        const quotePayout = Number(proposalRes.proposal?.payout)
+        const quoteNetRate = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : 0
+        if (!(quoteNetRate > 0)) {
+          addLog('Quoted contract has no positive net return; new entries stopped.')
+          isRunningRef.current = false; setIsRunning(false); break
+        }
+        const riskAtQuotedStake = evaluateAccountRisk({
+          balance: accountBalanceRef.current, sessionPL: sessionPLRef.current,
+          targetProfit, stopLoss, nextStake: requestedStake
+        })
+        if (!riskAtQuotedStake.allowEntry) {
+          addLog(`${riskAtQuotedStake.message}; new entries stopped.`)
+          isRunningRef.current = false; setIsRunning(false); break
         }
         currentStakeRef.current = requestedStake
         setCurrentStake(requestedStake)
@@ -600,16 +584,27 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           profit, baseStakeWinProfit: (parseFloat(stake) || 1) * netProfitPerUnit
         })
         const recoveryDecision = nextRecoveryStake(recoveryLedgerRef.current, {
-          baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
-          netProfitPerUnit
+          baseStake: parseFloat(stake) || 1,
+          currentStake: currentStakeRef.current,
+          martingaleFactor: parseFloat(martingaleFactor) || 1,
+          netProfitPerUnit,
+          maxMultiplier: 3
         })
         if (!recoveryDecision.allowed) {
-          addLog('Recovery limit reached; new entries stopped.')
+          addLog(`Recovery stopped: ${recoveryDecision.reason || 'configured stake ceiling reached'}`)
           isRunningRef.current = false; setIsRunning(false); break
         }
-        
+
+        const settledStake = currentStakeRef.current
         currentStakeRef.current = recoveryDecision.stake
         setCurrentStake(currentStakeRef.current)
+        if (recoveryDecision.recovered) {
+          addLog(`Recovery complete; next stake reset to base ${recoveryDecision.stake.toFixed(2)}.`)
+        } else if (profit <= 0) {
+          addLog(`Martingale: ${settledStake.toFixed(2)} × ${Math.min(3, Math.max(1, parseFloat(martingaleFactor) || 1)).toFixed(2)} → ${recoveryDecision.stake.toFixed(2)} (3x cap).`)
+        } else {
+          addLog(`Partial recovery win; retaining stake ${recoveryDecision.stake.toFixed(2)}.`)
+        }
         if (sessionPLRef.current >= parseFloat(targetProfit)) { addLog(`Profit target reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         if (sessionPLRef.current <= -parseFloat(stopLoss)) { addLog(`Configured loss limit reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         await new Promise(r => setTimeout(r, 250))
