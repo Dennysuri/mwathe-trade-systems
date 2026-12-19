@@ -555,9 +555,23 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         
         const buyRes = await wsRequest({ buy: proposalRes.proposal.id, price: proposalRes.proposal.ask_price })
         addLog(`Trade opened: ${signal.market} — ${signal.option} — ${requestedStake.toFixed(2)}.`)
-        
+        if (signal.tradeType === 'Digits') {
+          const evidence = signal.evidence || {}
+          const pct = value => Number.isFinite(Number(value)) ? `${(Number(value) * 100).toFixed(1)}%` : 'n/a'
+          addLog(`Digit evidence: pip ${signal.pipSize ?? 'unknown'}; last digit ${signal.entryDigit ?? 'unknown'}; barrier ${signal.barrier}; sample ${evidence.sampleSize ?? 0}; observed ${pct(evidence.observedRate)}; lower bound ${pct(evidence.lowerBound)}; baseline ${pct(evidence.baseline)}.`)
+        }
+
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
         const profit = parseFloat(contractResult.profit || 0); const isWin = profit > 0
+        let settledDigit = null
+        const settlementPrice = contractResult.exit_tick_display_value ?? contractResult.exit_tick
+        if (signal.tradeType === 'Digits' && settlementPrice !== undefined && settlementPrice !== null
+            && Number.isFinite(Number(settlementPrice))) {
+          const precision = Number.isInteger(Number(signal.pipSize)) ? Number(signal.pipSize) : null
+          const displayPrice = precision === null ? String(settlementPrice) : Number(settlementPrice).toFixed(precision)
+          const decimals = displayPrice.includes('.') ? displayPrice.split('.').at(-1) : displayPrice
+          settledDigit = Number(decimals.slice(-1))
+        }
         recordContractOutcome(signal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Automated Bot', accountType, quote: proposalRes.proposal })
         recordAdaptiveOutcome(signal, { profit, stake: currentStakeRef.current, score: currentTarget.score, bot: 'Automated Bot' })
         
@@ -576,7 +590,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         setWins(winsRef.current)
         setLosses(lossesRef.current)
         setCurrentPL(sessionPLRef.current)
-        addLog(`${isWin ? 'WIN' : 'LOSS'} ${profit >= 0 ? '+' : '-'}${Math.abs(profit).toFixed(2)} | Session P/L ${sessionPLRef.current.toFixed(2)}.`)
+        addLog(`${isWin ? 'WIN' : 'LOSS'} ${profit >= 0 ? '+' : '-'}${Math.abs(profit).toFixed(2)}${settledDigit === null ? '' : ` | Settled digit ${settledDigit}`} | Session P/L ${sessionPLRef.current.toFixed(2)}.`)
         const quotedAsk = Number(proposalRes.proposal.ask_price)
         const quotedPayout = Number(proposalRes.proposal.payout)
         const netProfitPerUnit = quotedAsk > 0 && quotedPayout > quotedAsk ? (quotedPayout - quotedAsk) / quotedAsk : 0
