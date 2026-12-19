@@ -4,6 +4,7 @@ import { buildProposal, isFreshSignal, calculateDennyRecoveryStake, VOLATILITY_M
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
+import { recordTradeResult, playTradeResultSound } from '../services/appPreferences'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
@@ -338,7 +339,9 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         const finalEntryCheck = validateEntryWindow(executionSignal, { maxSignalAgeMs: 15000, proposalBudgetMs: 300, minimumRemainingMs: 250 })
         if (!finalEntryCheck.valid) { addLog(`Entry expired before purchase: ${finalEntryCheck.reason}`); continue }
         addLog('Proposal received. Sending purchase request...')
+        const executedStake = Number(currentStakeRef.current)
         const buyRes = await wsRequest({ buy: proposal.id, price: Number(proposal.ask_price) })
+        const executedAt = Date.now()
         if (!buyRes.buy?.contract_id) throw new Error('Deriv did not confirm the purchase. Check your account statement before retrying.')
         if (!isRunningRef.current) break
 
@@ -348,6 +351,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
 
         const profit = parseFloat(contractResult.profit || 0)
         const isWin = profit > 0
+        recordTradeResult({ system: 'Denny Bots', contractId: contractResult.contract_id, stake: executedStake, profit, executedAt, settledAt: Date.now(), market: executionSignal.market, contract: `${executionSignal.tradeType || ''} / ${executionSignal.option || ''}` })
+        playTradeResultSound(profit)
         const performance = recordContractOutcome(executionSignal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Denny Bots' })
         if (performance) addLog(`Thamira history: ${performance.trades} settled for this exact setup; win rate ${performance.winRate === null ? 'n/a' : (performance.winRate * 100).toFixed(1) + '%'}.`)
         totalTradesRef.current += 1
