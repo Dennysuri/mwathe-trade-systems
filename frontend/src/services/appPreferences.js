@@ -43,7 +43,7 @@ export function recordTradeResult({ system, contractId, stake, profit, executedA
     market: market || '—', contract: contract || '—'
   }
   const all = readTradeResults()
-  if (all.some(row => row.id === item.id)) return item
+  if (all.some(row => row.id === item.id)) return null
   const next = [item, ...all].slice(0, 2000)
   try { localStorage.setItem(HISTORY_KEY, JSON.stringify(next)) } catch {}
   window.dispatchEvent(new CustomEvent(HISTORY_EVENT, { detail: item }))
