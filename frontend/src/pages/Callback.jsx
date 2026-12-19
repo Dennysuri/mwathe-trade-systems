@@ -10,7 +10,6 @@ export default function Callback() {
 
   useEffect(() => {
     const handleCallback = async () => {
-      console.log('📍 Callback URL:', window.location.href)
       
       try {
         const params = new URLSearchParams(location.search)
@@ -26,7 +25,6 @@ export default function Callback() {
           throw new Error('No authorization code received')
         }
 
-        console.log('✅ Code received:', code.substring(0, 20) + '...')
 
         // Verify state
         const storedState = sessionStorage.getItem('oauth_state')
@@ -40,7 +38,6 @@ export default function Callback() {
           throw new Error('PKCE code_verifier not found')
         }
 
-        console.log('🔄 Exchanging code for token...')
         const REDIRECT_URI = window.location.origin + '/callback'
         
         // Exchange code for access token
@@ -56,12 +53,10 @@ export default function Callback() {
 
         if (!tokenResponse.ok) {
           const errorData = await tokenResponse.json()
-          console.error('❌ Token exchange error:', errorData)
           throw new Error(errorData.error || 'Token exchange failed')
         }
 
         const tokenData = await tokenResponse.json()
-        console.log('✅ Access token received successfully!')
 
         // Store the access token
         localStorage.setItem('deriv_access_token', tokenData.access_token)
@@ -75,7 +70,7 @@ export default function Callback() {
         }, 500)
 
       } catch (err) {
-        console.error('❌ OAuth error:', err)
+        console.error('OAuth callback failed:', err.message)
         setError(err.message)
         setTimeout(() => {
           navigate('/navigation', { replace: true })

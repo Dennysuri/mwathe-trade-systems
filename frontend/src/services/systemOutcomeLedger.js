@@ -1,6 +1,7 @@
 import { assertTradingSystem, createSystemStateNamespace } from './systemIntelligenceBoundary.js';
 
 const MAX_ROWS = 10000;
+const RETENTION_MS = 24 * 60 * 60 * 1000;
 const keyFor = profile => [
   profile.symbol, profile.tradeType, profile.subTradeType || '', profile.option,
   profile.predictedDigit ?? 'na', profile.barrier ?? 'na', profile.barrier2 ?? 'na',
@@ -28,8 +29,14 @@ export function createSystemOutcomeLedger({systemId,accountId,storage}={}) {
   const namespace=createSystemStateNamespace(systemId,accountId);
   const store=storage || (typeof localStorage!=='undefined'?localStorage:null);
   if(!store) throw new Error('A persistent storage adapter is required for system learning.');
-  const read=()=>parseRows(store.getItem(namespace.outcomes));
-  const write=rows=>store.setItem(namespace.outcomes,JSON.stringify(rows.slice(-MAX_ROWS)));
+  const read=()=>{
+    const stored=parseRows(store.getItem(namespace.outcomes));
+    const cutoff=Date.now()-RETENTION_MS;
+    const rows=stored.filter(row=>Number.isFinite(Number(row.settledAt))&&Number(row.settledAt)>=cutoff);
+    if(rows.length!==stored.length) store.setItem(namespace.outcomes,JSON.stringify(rows.slice(-MAX_ROWS)));
+    return rows;
+  };
+  const write=rows=>store.setItem(namespace.outcomes,JSON.stringify(rows.filter(row=>Number(row.settledAt)>=Date.now()-RETENTION_MS).slice(-MAX_ROWS)));
   return Object.freeze({
     systemId,accountId:String(accountId),storageKey:namespace.outcomes,
     record(profile,outcome={}){
@@ -94,6 +101,31 @@ export function summarizeSystemOutcomes({ systemId, accountId, profile } = {}) {
 }
 
 /** Claim a broker contract's final settlement once per running session. */
+
+/** Permanently remove expired settled-trade rows from every system/account ledger. */
+export function pruneExpiredSystemOutcomes(storage = (typeof localStorage !== 'undefined' ? localStorage : null)) {
+  if (!storage) return [];
+  const cutoff = Date.now() - RETENTION_MS;
+  const active = [];
+  const keys = [];
+  const obsoleteMarketKeys = [];
+  for (let i = 0; i < storage.length; i++) {
+    const key = storage.key(i);
+    if (key && key.startsWith('mwathe:') && key.endsWith(':outcomes:v1')) keys.push(key);
+    if (key && (key.startsWith('mwathe:automated-history:v1:') || key === 'mwathe:automated-bot-logs:v1')) obsoleteMarketKeys.push(key);
+  }
+  // Remove legacy market-history caches and operational UI logs. Only settled
+  // contract outcomes are retained as trade history.
+  for (const key of obsoleteMarketKeys) storage.removeItem(key);
+  for (const key of keys) {
+    const rows = parseRows(storage.getItem(key));
+    const fresh = rows.filter(row => Number.isFinite(Number(row.settledAt)) && Number(row.settledAt) >= cutoff);
+    if (fresh.length !== rows.length) storage.setItem(key, JSON.stringify(fresh.slice(-MAX_ROWS)));
+    active.push(...fresh);
+  }
+  return active.sort((a, b) => Number(b.settledAt) - Number(a.settledAt));
+}
+
 export function claimContractSettlement(settledIds, contractId) {
   if (!(settledIds instanceof Set) || contractId === null || contractId === undefined || String(contractId)==='') return false;
   const id=String(contractId);

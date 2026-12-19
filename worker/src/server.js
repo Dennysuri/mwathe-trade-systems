@@ -4,10 +4,13 @@ import { createClient } from 'redis'
 import WebSocket, { WebSocketServer } from 'ws'
 import { createSessionManager } from './session-manager.js'
 import { DerivFeed } from './deriv-feed.js'
+import { hasBootstrapSecret, findAuthorizedOptionsAccount } from './bootstrap-security.js'
 
 const port = Number(process.env.PORT || 8080)
 const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean))
 if (!allowedOrigins.size) throw new Error('ALLOWED_ORIGINS is required; configure exact HTTPS app origins')
+const bootstrapSecret = process.env.WORKER_BOOTSTRAP_SECRET
+if (!bootstrapSecret || bootstrapSecret.length < 32) throw new Error('WORKER_BOOTSTRAP_SECRET (minimum 32 characters) is required')
 const redisUrl = process.env.REDIS_URL
 if (!redisUrl) throw new Error('REDIS_URL is required')
 if (!process.env.SESSION_ENCRYPTION_KEY) throw new Error('SESSION_ENCRYPTION_KEY is required')
@@ -31,6 +34,7 @@ function startFeed(session) {
     session,
     onStatus: status => broadcast(session.id, { type: 'status', ...status }),
     onTick: tick => broadcast(session.id, { type: 'tick', tick }),
+    onHistory: history => broadcast(session.id, { type: 'history', history }),
     onBalance: balance => broadcast(session.id, { type: 'balance', balance }),
   })
   feeds.set(session.id, feed)
@@ -38,14 +42,57 @@ function startFeed(session) {
   return feed
 }
 
-const server = http.createServer((request, response) => {
-  if (request.url === '/health' && request.method === 'GET') {
-    response.writeHead(200, { 'content-type': 'application/json' })
-    response.end(JSON.stringify({ ok: true, activeSessions: feeds.size, uptimeSeconds: Math.floor(process.uptime()) }))
-    return
+function json(response, status, payload) {
+  response.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+  response.end(JSON.stringify(payload))
+}
+async function readJson(request) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of request) {
+    size += chunk.length
+    if (size > 16 * 1024) throw new Error('Request body too large')
+    chunks.push(chunk)
   }
-  response.writeHead(404)
-  response.end('Not found')
+  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+}
+function hasBootstrapAuth(request) {
+  return hasBootstrapSecret(request.headers['x-worker-bootstrap-secret'], bootstrapSecret)
+}
+const server = http.createServer(async (request, response) => {
+  if (request.url === '/health' && request.method === 'GET') {
+    return json(response, 200, { ok: true, activeSessions: feeds.size, uptimeSeconds: Math.floor(process.uptime()) })
+  }
+  if (request.url === '/internal/session/bootstrap' && request.method === 'POST') {
+    if (!hasBootstrapAuth(request)) return json(response, 401, { error: 'Unauthorized' })
+    try {
+      const body = await readJson(request)
+      const token = String(body.token || '')
+      const accountId = String(body.accountId || '')
+      if (!token || !accountId) return json(response, 400, { error: 'token and accountId are required' })
+      const accountsResponse = await fetch('https://api.derivws.com/trading/v1/options/accounts', {
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      })
+      const accountsPayload = await accountsResponse.json()
+      if (!accountsResponse.ok) return json(response, accountsResponse.status === 401 ? 401 : 403, { error: 'Deriv account verification failed' })
+      const account = findAuthorizedOptionsAccount(accountsPayload, accountId)
+      if (!account) return json(response, 403, { error: 'Requested account is not authorized by this Deriv token' })
+      const created = await sessions.create({
+        accountId,
+        ownerId: String(account.account_id || account.loginid),
+        token,
+        currency: String(account.currency || 'USD'),
+      })
+      const session = await sessions.authenticate(created.id, created.sessionKey)
+      startFeed({ ...session, id: created.id })
+      return json(response, 201, { type: 'session.ready', ...created })
+    } catch (error) {
+      const status = error.message === 'Request body too large' ? 413 : 400
+      return json(response, status, { error: status === 413 ? error.message : 'Invalid bootstrap request' })
+    }
+  }
+  if (request.url?.startsWith('/internal/')) return json(response, 404, { error: 'Not found' })
+  return json(response, 404, { error: 'Not found' })
 })
 const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 })
 server.on('upgrade', (request, socket, head) => {
@@ -61,13 +108,7 @@ wss.on('connection', ws => {
     try { message = JSON.parse(raw.toString()) } catch { return send(ws, { type: 'error', message: 'Invalid JSON' }) }
     try {
       if (message.type === 'session.start') {
-        const created = await sessions.create({ accountId: message.accountId, token: message.token, currency: message.currency })
-        sessionId = created.id
-        if (!clients.has(sessionId)) clients.set(sessionId, new Set())
-        clients.get(sessionId).add(ws)
-        const session = await sessions.authenticate(created.id, created.sessionKey)
-        startFeed({ ...session, id: created.id })
-        return send(ws, { type: 'session.ready', ...created })
+        return send(ws, { type: 'error', message: 'Direct token session creation is disabled; use the authenticated server bootstrap endpoint' })
       }
       if (message.type === 'session.resume') {
         const session = await sessions.authenticate(message.sessionId, message.sessionKey)

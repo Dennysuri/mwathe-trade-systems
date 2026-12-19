@@ -3,10 +3,12 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/session-manager.js && node --check src/deriv-feed.js",
+    "check": "node --check src/server.js && node --check src/session-manager.js && node --check src/deriv-feed.js && node --check src/bootstrap-security.js",
     "test": "node --test"
   },
   "dependencies": {

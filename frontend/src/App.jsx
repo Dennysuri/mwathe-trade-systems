@@ -4,6 +4,7 @@ import Dashboard from './pages/Dashboard'
 import Navigation from './pages/Navigation'
 import TradingPage from './pages/TradingPage'
 import Callback from './pages/Callback'
+import { pruneExpiredSystemOutcomes } from './services/systemOutcomeLedger.js'
 
 function InstallAppPrompt() {
   const [installEvent, setInstallEvent] = useState(null)
@@ -58,6 +59,11 @@ function InstallAppPrompt() {
 }
 
 export default function App() {
+  useEffect(() => {
+    pruneExpiredSystemOutcomes()
+    const expirySweep = window.setInterval(pruneExpiredSystemOutcomes, 60 * 1000)
+    return () => window.clearInterval(expirySweep)
+  }, [])
   return (
     <Router>
       <InstallAppPrompt />
