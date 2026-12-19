@@ -85,7 +85,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const [isRunning, setIsRunning] = useState(false)
   const [activeContractId, setActiveContractId] = useState(null)
   const [validationError, setValidationError] = useState('')
-  const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:denny-bots-logs:v1') || 'null') || ['System initialized.'] } catch { return ['System initialized.'] } })
+  const [logs, setLogs] = useState(['System initialized.'])
   const [currentPL, setCurrentPL] = useState(0.00)
   const [totalTrades, setTotalTrades] = useState(0)
   const [wins, setWins] = useState(0)
@@ -119,7 +119,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
     setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-2000))
   }
 
-  useEffect(() => { try { localStorage.setItem('mwathe:denny-bots-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
+  // Log feeds are intentionally memory-only: a full page reload starts a fresh display.
+  useEffect(() => { try { localStorage.removeItem('mwathe:denny-bots-logs:v1') } catch {} }, [])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
