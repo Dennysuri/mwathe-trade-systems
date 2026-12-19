@@ -117,14 +117,16 @@ function marketStructureStrategies(prices) {
   const atr = mean(deltas.map(Math.abs));
   const ema20 = ema(sample.slice(-Math.min(120, sample.length)), 20);
   const ema50 = ema(sample.slice(-Math.min(180, sample.length)), 50);
-  const priorEma20 = ema(sample.slice(0, -1).slice(-120), 20);
+  const priorPrices = sample.slice(0, -1).slice(-120);
+  const priorEma20 = ema(priorPrices, 20);
+  const priorEma50 = ema(priorPrices, 50);
   const last = sample.at(-1);
   const emaDirection = last > ema20 && ema20 > ema50 ? 'up'
     : last < ema20 && ema20 < ema50 ? 'down' : 'mixed';
-  const cross = priorEma20 <= ema50 && ema20 > ema50 ? 'bullish'
-    : priorEma20 >= ema50 && ema20 < ema50 ? 'bearish' : 'none';
+  const cross = priorEma20 <= priorEma50 && ema20 > ema50 ? 'bullish'
+    : priorEma20 >= priorEma50 && ema20 < ema50 ? 'bearish' : 'none';
 
-  const priorRange = sample.slice(-31, -1);
+  const priorRange = sample.slice(-32, -2);
   const priorHigh = priorRange.length ? Math.max(...priorRange) : last;
   const priorLow = priorRange.length ? Math.min(...priorRange) : last;
   const buffer = Math.max(atr * 0.15, Number.EPSILON);
