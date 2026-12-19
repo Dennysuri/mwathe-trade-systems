@@ -580,7 +580,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
 
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
         const profit = parseFloat(contractResult.profit || 0); const isWin = profit > 0
-        const recordedTrade = recordTradeResult({ system: 'Automated Bot', contractId: contractResult.contract_id, stake: executedStake, profit, executedAt, settledAt: Date.now(), market: signal.market, contract: `${signal.tradeType} / ${signal.option}` })
+        const recordedTrade = recordTradeResult({ system: 'Automated Bot', contractId: contractResult.contract_id, stake: executedStake, profit, currency: proposalRes.proposal.currency || 'USD', executedAt, settledAt: Date.now(), market: signal.market, contract: `${signal.tradeType} / ${signal.option}` })
         if (recordedTrade) playTradeResultSound(profit)
         let settledDigit = null
         const settlementPrice = contractResult.exit_tick_display_value ?? contractResult.exit_tick
