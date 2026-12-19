@@ -49,7 +49,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
   const [stopLoss, setStopLoss] = useState('10.00')
   const [isRunning, setIsRunning] = useState(false)
   const [validationError, setValidationError] = useState('')
-  const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:autod-ai-logs:v1') || 'null') || ['AI Core initialized.'] } catch { return ['AI Core initialized.'] } })
+  const [logs, setLogs] = useState(['AI Core initialized.'])
   const [currentPL, setCurrentPL] = useState(0.00)
   const [accountBalance, setAccountBalance] = useState(null)
   const [totalTrades, setTotalTrades] = useState(0)
@@ -89,7 +89,8 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
 
 
   const addLog = (msg) => setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-2000))
-  useEffect(() => { try { localStorage.setItem('mwathe:autod-ai-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
+  // Log feeds are intentionally memory-only: a full page reload starts a fresh display.
+  useEffect(() => { try { localStorage.removeItem('mwathe:autod-ai-logs:v1') } catch {} }, [])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
