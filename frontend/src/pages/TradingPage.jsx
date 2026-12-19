@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Menu, X, BarChart3, Signal, Bot, Cpu, Settings, Zap } from 'lucide-react'
+import { Menu, ArrowLeft, BarChart3, Signal, Bot, Cpu, Settings, Zap } from 'lucide-react'
 import AnalysisTool from '../components/AnalysisTool'
 import Signals from '../components/Signals'
 import DennyBots from '../components/DennyBots'
@@ -18,6 +19,7 @@ const menuItems = [
 ]
 
 export default function TradingPage() {
+  const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false)
   const [activeSection, setActiveSection] = useState('analysis')
   const [visitedSections, setVisitedSections] = useState(['analysis'])
@@ -108,6 +110,43 @@ export default function TradingPage() {
     fetchAccounts()
   }, [])
 
+  const handleBackToDashboard = () => {
+    // Invalidate pending account requests before disconnecting so they cannot
+    // restore the connection after the user has exited the Trading page.
+    accountConnectionGenerationRef.current += 1
+    if (accountSocketRef.current) {
+      accountSocketRef.current.onclose = null
+      accountSocketRef.current.close()
+      accountSocketRef.current = null
+    }
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current)
+      intervalRef.current = null
+    }
+
+    // Remove the OAuth token so returning to Trading starts disconnected.
+    localStorage.removeItem('deriv_access_token')
+
+    // Clear Trading-page session state before leaving. Child trading systems
+    // unmount on navigation and run their own effect cleanup.
+    setIsConnected(false)
+    setBalance(null)
+    setBalanceReady(false)
+    setAccountId('')
+    setAccounts([])
+    setCurrency('USD')
+    setAccountType('real')
+    setSignals([])
+    setDennyAnalysisConnected(false)
+    setIsAnalyzing(false)
+    setProgress(0)
+    setAiLogs([])
+    setFinalSignal(null)
+    setMenuOpen(false)
+
+    navigate('/', { replace: true })
+  }
+
   const handleSwitchAccount = () => {
     if (accounts.length === 0) return
     const targetType = accountType === 'demo' ? 'real' : 'demo'
@@ -144,7 +183,8 @@ export default function TradingPage() {
     <div className="h-screen w-screen bg-gray-950 flex flex-col overflow-hidden">
       <div className="h-14 bg-gray-900 flex items-center justify-between px-4 border-b border-gray-800 shrink-0">
         <div className="flex items-center gap-3">
-          <button onClick={() => setMenuOpen(!menuOpen)} className="text-white"><Menu size={24} /></button>
+          <button onClick={handleBackToDashboard} aria-label="Disconnect and return to dashboard" title="Disconnect and return to dashboard" className="text-white hover:text-orange-400 transition-colors"><ArrowLeft size={22} /></button>
+          <button onClick={() => setMenuOpen(!menuOpen)} aria-label="Open trading menu" className="text-white"><Menu size={24} /></button>
           <div className="flex items-center gap-2">
             <img src="/logo.svg" alt="Logo" className="w-7 h-7" />
             <span className="text-sm font-bold hidden sm:block">
