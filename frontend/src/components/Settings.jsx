@@ -11,11 +11,15 @@ export default function Settings() {
   useEffect(() => {
     const refreshHistory = () => setTradeHistory(pruneExpiredSystemOutcomes())
     refreshHistory()
+    const historyRefresh = window.setInterval(refreshHistory, 5000)
     const handleStorage = event => {
       if (!event.key || event.key.endsWith(':outcomes:v1')) refreshHistory()
     }
     window.addEventListener('storage', handleStorage)
-    return () => window.removeEventListener('storage', handleStorage)
+    return () => {
+      window.clearInterval(historyRefresh)
+      window.removeEventListener('storage', handleStorage)
+    }
   }, [])
 
   const money = value => `${Number(value) >= 0 ? '+' : '-'}$${Math.abs(Number(value) || 0).toFixed(2)}`
