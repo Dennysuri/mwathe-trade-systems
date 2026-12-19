@@ -108,10 +108,15 @@ export function pruneExpiredSystemOutcomes(storage = (typeof localStorage !== 'u
   const cutoff = Date.now() - RETENTION_MS;
   const active = [];
   const keys = [];
+  const obsoleteMarketKeys = [];
   for (let i = 0; i < storage.length; i++) {
     const key = storage.key(i);
     if (key && key.startsWith('mwathe:') && key.endsWith(':outcomes:v1')) keys.push(key);
+    if (key && (key.startsWith('mwathe:automated-history:v1:') || key === 'mwathe:automated-bot-logs:v1')) obsoleteMarketKeys.push(key);
   }
+  // Remove legacy market-history caches and operational UI logs. Only settled
+  // contract outcomes are retained as trade history.
+  for (const key of obsoleteMarketKeys) storage.removeItem(key);
   for (const key of keys) {
     const rows = parseRows(storage.getItem(key));
     const fresh = rows.filter(row => Number.isFinite(Number(row.settledAt)) && Number(row.settledAt) >= cutoff);
