@@ -32,13 +32,13 @@ export function readTradeResults() {
   } catch { return [] }
 }
 
-export function recordTradeResult({ system, contractId, stake, profit, executedAt, settledAt, market, contract }) {
+export function recordTradeResult({ system, contractId, stake, profit, currency = 'USD', executedAt, settledAt, market, contract }) {
   const amount = Number(stake), pnl = Number(profit)
   if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(pnl)) return null
   const item = {
     id: String(contractId || `${system}-${executedAt || Date.now()}`),
     system, contractId: contractId ? String(contractId) : '',
-    stake: amount, profit: pnl, outcome: pnl > 0 ? 'WIN' : 'LOSS',
+    stake: amount, currency, profit: pnl, outcome: pnl > 0 ? 'WIN' : 'LOSS',
     executedAt: Number(executedAt) || Date.now(), settledAt: Number(settledAt) || Date.now(),
     market: market || '—', contract: contract || '—'
   }
