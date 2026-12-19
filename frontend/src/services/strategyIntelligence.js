@@ -305,7 +305,7 @@ function rankOpportunity(strategies, config) {
       emaAligned, emaConflict, breakoutDirection: breakout?.direction ?? 'unavailable',
       breakoutAligned, breakoutConflict, pattern: pattern?.pattern ?? 'none',
       patternConfirmed },
-    note: 'Relative multi-family setup score; EMA and confirmed structure are supporting evidence, not calibrated probabilities.' };
+    note: 'Relative multi-family setup score; EMA and confirmed structure are supporting evidence, not a calibrated probability.' };
 }
 
 export async function evaluateStrategyEnsemble(prices, config = {}) {
