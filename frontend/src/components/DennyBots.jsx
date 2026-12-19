@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, Activity } from 'lucide-react'
 import { buildProposal, isFreshSignal, calculateDennyRecoveryStake, VOLATILITY_MARKETS } from '../services/tradingCore'
-import { validateEntryWindow } from '../services/strategyIntelligence'
+import { evaluateStrategyEnsemble, validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { recordTradeResult, playTradeResultSound } from '../services/appPreferences'
@@ -101,6 +101,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const isRunningRef = useRef(false)
   const reqIdRef = useRef(1)
   const tickHistoryRef = useRef([])
+  const pipSizeRef = useRef(null)
   const tickSubscriptionRef = useRef(null)
   const currentStakeRef = useRef(1.00)
   const sessionPLRef = useRef(0.00)
@@ -151,7 +152,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
           try {
             const msg = JSON.parse(event.data)
             if (msg.msg_type === 'history' && msg.history?.prices) { tickHistoryRef.current = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500); if (msg.subscription?.id) tickSubscriptionRef.current = msg.subscription.id }
-            if (msg.msg_type === 'tick') tickHistoryRef.current = [...tickHistoryRef.current, Number(msg.tick.quote)].slice(-500)
+            if (msg.msg_type === 'tick') { tickHistoryRef.current = [...tickHistoryRef.current, Number(msg.tick.quote)].slice(-500); if (Number.isInteger(Number(msg.tick.pip_size))) pipSizeRef.current = Number(msg.tick.pip_size) }
             if (msg.msg_type === 'balance' && onBalanceUpdate) onBalanceUpdate(parseFloat(msg.balance.balance))
           } catch (e) {}
         }
@@ -257,43 +258,44 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         }
 
         // Load initial data if empty
-        if (tickHistoryRef.current.length < 20) {
-          addLog('📡 Gathering market data...', true)
+        const minimumHistory = tradeType === 'Digits' ? 200 : 80
+        if (tickHistoryRef.current.length < minimumHistory) {
+          addLog(`📡 Gathering market history (${tickHistoryRef.current.length}/${minimumHistory})...`, true)
           const symbol = SYMBOL_MAP[selectedMarket]
-          await wsRequest({ ticks_history: symbol, count: 50, end: 'latest', style: 'ticks' })
-          await new Promise(r => setTimeout(r, 2000))
+          const history = await wsRequest({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks' })
+          if (history.history?.prices?.length) tickHistoryRef.current = history.history.prices.map(Number).filter(Number.isFinite).slice(-500)
+          if (tickHistoryRef.current.length < minimumHistory) { await new Promise(r => setTimeout(r, 1000)); continue }
         }
 
         let independentOption = option
         if (!connectedMode) {
-          addLog('🔬 Analyzing market setup...')
-          let analysis
-
-          if (tradeType === 'Digits') {
-            analysis = analyzeDigitTrade(tickHistoryRef.current, predictedDigit, option, subTradeType)
-          } else {
-            analysis = analyzePriceTrade(tickHistoryRef.current)
+          addLog('🔬 Evaluating combined strategy evidence...')
+          const report = await evaluateStrategyEnsemble(tickHistoryRef.current, {
+            symbol: SYMBOL_MAP[selectedMarket], tradeType, subTradeType, option,
+            predictedDigit: Number(predictedDigit), pipSize: pipSizeRef.current,
+            duration: Number(durationValue), timeframeUnit
+          })
+          const candidate = report.candidate
+          const analysis = {
+            confidence: candidate?.score ?? 0,
+            signal: candidate?.option ?? null,
+            reasons: candidate?.supportingFamilies || report.reasons || []
           }
-
-          if (option === 'Both') {
-            if (tradeType === 'Digits') independentOption = analysis.signal
-            else if (tradeType === 'Ups & Downs') independentOption = subTradeType === 'Higher/Lower' ? (analysis.signal === 'CALL' ? 'Higher' : 'Lower') : (analysis.signal === 'CALL' ? 'Rise' : 'Fall')
-            else if (tradeType === 'Vanillas') independentOption = analysis.signal === 'CALL' ? 'Call' : 'Put'
-            else if (tradeType === 'Multipliers' || tradeType === 'Turbos') independentOption = analysis.signal === 'CALL' ? 'Up' : 'Down'
-            else if (tradeType === 'Touch & No Touch') independentOption = analysis.confidence >= 70 ? 'Touch' : 'No Touch'
-          }
-
-          setConfidenceScore(analysis.confidence)
-          addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
-
-          const minConf = Math.max(parseFloat(minConfidence) || 70, (consecutiveLossesRef.current >= 1 || sessionPLRef.current < -0.005) ? (tradeType === 'Digits' ? 82 : 80) : 0)
-          if (analysis.confidence < minConf) {
-            addLog(`⏸️ Setup score ${analysis.confidence} below threshold ${minConf}. No trade.`)
-            await new Promise(r => setTimeout(r, 1500))
+          if (!report.ready || !candidate || candidate.option === 'Both') {
+            addLog(`⏸️ No qualified combined-strategy candidate: ${report.reasons?.[0] || 'evidence is incomplete'}`)
+            await new Promise(r => setTimeout(r, 1000))
             continue
           }
-
-          addLog('Setup threshold met. Checking contract availability...')
+          independentOption = candidate.option
+          setConfidenceScore(analysis.confidence)
+          addLog(`📊 Combined setup index: ${analysis.confidence}/94 | Evidence: ${analysis.reasons.join(', ')}`)
+          const minConf = Math.max(parseFloat(minConfidence) || 70, (consecutiveLossesRef.current >= 1 || sessionPLRef.current < -0.005) ? 80 : 0)
+          if (analysis.confidence < minConf) {
+            addLog(`⏸️ Setup index ${analysis.confidence} below threshold ${minConf}. No trade.`)
+            await new Promise(r => setTimeout(r, 1000))
+            continue
+          }
+          addLog('Combined evidence threshold met. Checking contract availability...')
         } else {
           addLog('Waiting for a fresh Analysis Tool signal...', true)
         }
