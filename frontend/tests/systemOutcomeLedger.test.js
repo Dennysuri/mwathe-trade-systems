@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createSystemOutcomeLedger, claimContractSettlement } from '../src/services/systemOutcomeLedger.js';
+import { createSystemOutcomeLedger, claimContractSettlement, pruneExpiredSystemOutcomes } from '../src/services/systemOutcomeLedger.js';
 
 class MemoryStorage {
   values=new Map();
   getItem(key){return this.values.get(key)??null}
   setItem(key,value){this.values.set(key,String(value))}
+  get length(){return this.values.size}
+  key(index){return [...this.values.keys()][index] ?? null}
 }
 const profile={symbol:'R_10',tradeType:'Digits',subTradeType:'Matches/Differs',option:'Differs',predictedDigit:7,duration:1,timeframeUnit:'Ticks'};
 
@@ -55,4 +57,16 @@ test('a broker contract final update can be claimed only once per session',()=>{
   assert.equal(claimContractSettlement(settled,'contract-456'),true);
   assert.equal(claimContractSettlement(settled,null),false);
   assert.equal(settled.size,2);
+});
+
+test('settled trade history is permanently pruned after 24 hours',()=>{
+  const storage=new MemoryStorage();
+  const ledger=createSystemOutcomeLedger({systemId:'automated-bot',accountId:'VRTC600',storage});
+  const now=Date.now();
+  ledger.record(profile,{contractId:'fresh',profit:0.8,stake:1,settledAt:now-23*60*60*1000});
+  ledger.record(profile,{contractId:'expired',profit:-1,stake:1,settledAt:now-25*60*60*1000});
+  const rows=pruneExpiredSystemOutcomes(storage);
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].contractId,'fresh');
+  assert.equal(JSON.parse(storage.getItem(ledger.storageKey)).length,1);
 });
