@@ -28,7 +28,7 @@ export default function TradeHistory() {
             {rows.map(row => <tr key={row.id} className="border-t border-gray-800">
               <td className={`p-3 font-bold ${row.outcome === 'WIN' ? 'text-green-400' : 'text-red-400'}`}>{row.outcome}</td>
               <td className="p-3"><div className="font-semibold">{row.system}</div><div className="text-gray-400">{row.market} · {row.contract}</div></td>
-              <td className="p-3 font-mono">{Number(row.stake).toFixed(2)}</td>
+              <td className="p-3 font-mono">{row.currency || 'USD'} {Number(row.stake).toFixed(2)}</td>
               <td className={`p-3 font-mono font-semibold ${row.profit > 0 ? 'text-green-400' : 'text-red-400'}`}>{row.profit > 0 ? '+' : ''}{Number(row.profit).toFixed(2)}</td>
               <td className="p-3 whitespace-nowrap">{new Date(row.executedAt).toLocaleString()}</td>
             </tr>)}
