@@ -101,6 +101,12 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
 
   useEffect(() => {
     accountBalanceRef.current = null; setAccountBalance(null); balanceWaitLoggedRef.current = false
+    // Immediately invalidate the previous account's visible research state.
+    latestResearchRef.current = { updatedAt: 0, candidates: [], marketCount: 0 }
+    tickDataRef.current = {}; liveTickDataRef.current = {}; liveTickTimesRef.current = {}
+    historySeededRef.current = {}; pendingLiveTicksRef.current = {}; lastLiveAtRef.current = {}
+    liveTickCountRef.current = {}; historySeededAtRef.current = {}; pipSizeBySymbolRef.current = {}
+    setResearchMarketCount(0); setResearchDiagnostics([]); setResearchCycle(null); setBestMarket('Scanning...')
     if (!token || !accountId) return
     connectionActiveRef.current = true
     connectionAttemptRef.current = false
@@ -167,7 +173,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
               if (symbol) {
                 const historyPipSize = Number(msg.pip_size ?? msg.history.pip_size)
                 if (Number.isInteger(historyPipSize) && historyPipSize >= 0 && historyPipSize <= 10) pipSizeBySymbolRef.current[symbol] = historyPipSize
-                tickDataRef.current[symbol] = seedTickBuffer(msg.history.prices, pendingLiveTicksRef.current[symbol] || [], historyBufferLimitRef.current)
                 const pending = pendingLiveTicksRef.current[symbol] || []
                 tickDataRef.current[symbol] = seedTickBuffer(msg.history.prices, pending, historyBufferLimitRef.current)
                 liveTickDataRef.current[symbol] = pending.slice(-MARKET_TICK_BUFFER_SIZE)
