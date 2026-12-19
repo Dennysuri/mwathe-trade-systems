@@ -37,3 +37,39 @@ html, body, #root {
   user-select: text !important;
   -webkit-touch-callout: default;
 }
+
+
+/* Global appearance themes: Tailwind utility classes remain intact while the
+   palette is remapped at the app root. */
+html[data-theme='light'], html[data-theme='light'] body, html[data-theme='light'] #root {
+  background-color: #f3f5f8;
+  color: #172033;
+}
+html[data-theme='light'] .bg-gray-950,
+html[data-theme='light'] .bg-mwathe-black { background-color: #f3f5f8 !important; }
+html[data-theme='light'] .bg-gray-900,
+html[data-theme='light'] .bg-mwathe-darkgray { background-color: #ffffff !important; }
+html[data-theme='light'] .bg-gray-800 { background-color: #e8edf3 !important; }
+html[data-theme='light'] .text-white,
+html[data-theme='light'] .text-mwathe-white { color: #172033 !important; }
+html[data-theme='light'] .text-gray-400,
+html[data-theme='light'] .text-mwathe-gray { color: #536174 !important; }
+html[data-theme='light'] .border-gray-800,
+html[data-theme='light'] .border-gray-700 { border-color: #d5dce5 !important; }
+html[data-theme='light'] [class~="hover:bg-gray-950"]:hover { background-color: #e8edf3 !important; }
+
+html[data-theme='contrast'], html[data-theme='contrast'] body, html[data-theme='contrast'] #root {
+  background-color: #000 !important;
+  color: #fff !important;
+}
+html[data-theme='contrast'] .bg-gray-950,
+html[data-theme='contrast'] .bg-gray-900,
+html[data-theme='contrast'] .bg-mwathe-black,
+html[data-theme='contrast'] .bg-mwathe-darkgray { background-color: #000 !important; }
+html[data-theme='contrast'] .text-white,
+html[data-theme='contrast'] .text-mwathe-white,
+html[data-theme='contrast'] .text-gray-400,
+html[data-theme='contrast'] .text-mwathe-gray { color: #fff !important; }
+html[data-theme='contrast'] .border-gray-800,
+html[data-theme='contrast'] .border-gray-700 { border-color: #fff !important; }
+html[data-theme='contrast'] button:focus-visible { outline: 2px solid #ff0; outline-offset: 2px; }

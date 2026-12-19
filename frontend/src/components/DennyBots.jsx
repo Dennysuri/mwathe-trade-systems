@@ -4,6 +4,7 @@ import { buildProposal, isFreshSignal, calculateDennyRecoveryStake, VOLATILITY_M
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
+import { recordTradeResult, playTradeResultSound } from '../services/appPreferences'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
@@ -85,7 +86,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
   const [isRunning, setIsRunning] = useState(false)
   const [activeContractId, setActiveContractId] = useState(null)
   const [validationError, setValidationError] = useState('')
-  const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:denny-bots-logs:v1') || 'null') || ['System initialized.'] } catch { return ['System initialized.'] } })
+  const [logs, setLogs] = useState(['System initialized.'])
   const [currentPL, setCurrentPL] = useState(0.00)
   const [totalTrades, setTotalTrades] = useState(0)
   const [wins, setWins] = useState(0)
@@ -119,7 +120,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
     setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-2000))
   }
 
-  useEffect(() => { try { localStorage.setItem('mwathe:denny-bots-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
+  // Log feeds are intentionally memory-only: a full page reload starts a fresh display.
+  useEffect(() => { try { localStorage.removeItem('mwathe:denny-bots-logs:v1') } catch {} }, [])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
@@ -337,9 +339,11 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         const finalEntryCheck = validateEntryWindow(executionSignal, { maxSignalAgeMs: 15000, proposalBudgetMs: 300, minimumRemainingMs: 250 })
         if (!finalEntryCheck.valid) { addLog(`Entry expired before purchase: ${finalEntryCheck.reason}`); continue }
         addLog('Proposal received. Sending purchase request...')
+        const requestedExecutionStake = Number(currentStakeRef.current)
         const buyRes = await wsRequest({ buy: proposal.id, price: Number(proposal.ask_price) })
+        const executedStake = Number(buyRes.buy?.buy_price ?? requestedExecutionStake)
+        const executedAt = Number(buyRes.buy?.purchase_time) > 0 ? Number(buyRes.buy.purchase_time) * 1000 : Date.now()
         if (!buyRes.buy?.contract_id) throw new Error('Deriv did not confirm the purchase. Check your account statement before retrying.')
-        if (!isRunningRef.current) break
 
         addLog(`✅ Contract purchased: ${buyRes.buy.contract_id}`)
         const contractResult = await monitorContract(buyRes.buy.contract_id)
@@ -347,6 +351,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
 
         const profit = parseFloat(contractResult.profit || 0)
         const isWin = profit > 0
+        const recordedTrade = recordTradeResult({ system: 'Denny Bots', contractId: contractResult.contract_id, stake: executedStake, profit, currency, executedAt, settledAt: Date.now(), market: executionSignal.market, contract: `${executionSignal.tradeType || ''} / ${executionSignal.option || ''}` })
+        if (recordedTrade) playTradeResultSound(profit)
         const performance = recordContractOutcome(executionSignal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Denny Bots' })
         if (performance) addLog(`Thamira history: ${performance.trades} settled for this exact setup; win rate ${performance.winRate === null ? 'n/a' : (performance.winRate * 100).toFixed(1) + '%'}.`)
         totalTradesRef.current += 1

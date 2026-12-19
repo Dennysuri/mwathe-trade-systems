@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateStrategyEnsemble, evaluateExpectedValue, validateEntryWindow } from '../src/services/strategyIntelligence.js';
+import { evaluateStrategyEnsemble, evaluateExpectedValue, evaluateDigitHoldoutGate, validateEntryWindow } from '../src/services/strategyIntelligence.js';
 import { boundedNextStake } from '../src/services/tradingCore.js';
 import { contractProfile, getContractPerformance, getForwardContractCalibration } from '../src/services/contractOutcomeIntelligence.js';
 import { getContractDifficulty } from '../src/services/adaptiveTradingIntelligence.js';
@@ -78,6 +78,38 @@ test('a strong exact-profile digit distribution can rank above its theoretical b
   assert.equal(result.candidate?.option,'Over');
   assert.ok(result.candidate.evidence.conservativeEdge > 0);
   assert.equal(result.tradable,false, 'A market-data edge is not broker quote or account authorization');
+});
+
+test('a strong training window is rejected when the later chronological holdout reverses', async () => {
+  const prices = Array.from({length:300}, (_, index) => index < 225 ? 100.9 : 100.0);
+  const result = await evaluateStrategyEnsemble(prices, {
+    tradeType:'Digits', subTradeType:'Over/Under', option:'Over',
+    predictedDigit:1, pipSize:1, symbol:'R_10'
+  });
+  assert.equal(result.ready, true);
+  assert.equal(result.watchCandidate?.option, 'Over');
+  assert.ok(result.watchCandidate.evidence.conservativeEdge > 0);
+  assert.ok(result.watchCandidate.evidence.holdoutConservativeEdge < 0);
+  assert.equal(result.candidate, null);
+  assert.equal(result.decision, 'MONITOR');
+});
+
+test('digit holdout must clear the actual quote break-even rate and safety margin', () => {
+  const strong = evaluateDigitHoldoutGate(
+    {holdoutSamples:100, holdoutLowerBound:0.75},
+    {ask_price:1, payout:1.5}
+  );
+  const weak = evaluateDigitHoldoutGate(
+    {holdoutSamples:100, holdoutLowerBound:0.65},
+    {ask_price:1, payout:1.5}
+  );
+  const shallow = evaluateDigitHoldoutGate(
+    {holdoutSamples:20, holdoutLowerBound:0.95},
+    {ask_price:1, payout:1.5}
+  );
+  assert.equal(strong.allowed, true);
+  assert.equal(weak.allowed, false);
+  assert.equal(shallow.allowed, false);
 });
 
 test('digit extraction respects Deriv pip precision including trailing zeroes', async () => {
