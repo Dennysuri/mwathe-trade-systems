@@ -344,7 +344,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         const executedStake = Number(buyRes.buy?.buy_price ?? requestedExecutionStake)
         const executedAt = Number(buyRes.buy?.purchase_time) > 0 ? Number(buyRes.buy.purchase_time) * 1000 : Date.now()
         if (!buyRes.buy?.contract_id) throw new Error('Deriv did not confirm the purchase. Check your account statement before retrying.')
-\n        addLog(`✅ Contract purchased: ${buyRes.buy.contract_id}`)
+
+        addLog(`✅ Contract purchased: ${buyRes.buy.contract_id}`)
         const contractResult = await monitorContract(buyRes.buy.contract_id)
         if (!contractResult) break
 
