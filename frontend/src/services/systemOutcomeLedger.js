@@ -1,6 +1,7 @@
 import { assertTradingSystem, createSystemStateNamespace } from './systemIntelligenceBoundary.js';
 
 const MAX_ROWS = 10000;
+const RETENTION_MS = 24 * 60 * 60 * 1000;
 const keyFor = profile => [
   profile.symbol, profile.tradeType, profile.subTradeType || '', profile.option,
   profile.predictedDigit ?? 'na', profile.barrier ?? 'na', profile.barrier2 ?? 'na',
@@ -28,8 +29,14 @@ export function createSystemOutcomeLedger({systemId,accountId,storage}={}) {
   const namespace=createSystemStateNamespace(systemId,accountId);
   const store=storage || (typeof localStorage!=='undefined'?localStorage:null);
   if(!store) throw new Error('A persistent storage adapter is required for system learning.');
-  const read=()=>parseRows(store.getItem(namespace.outcomes));
-  const write=rows=>store.setItem(namespace.outcomes,JSON.stringify(rows.slice(-MAX_ROWS)));
+  const read=()=>{
+    const stored=parseRows(store.getItem(namespace.outcomes));
+    const cutoff=Date.now()-RETENTION_MS;
+    const rows=stored.filter(row=>Number.isFinite(Number(row.settledAt))&&Number(row.settledAt)>=cutoff);
+    if(rows.length!==stored.length) store.setItem(namespace.outcomes,JSON.stringify(rows.slice(-MAX_ROWS)));
+    return rows;
+  };
+  const write=rows=>store.setItem(namespace.outcomes,JSON.stringify(rows.filter(row=>Number(row.settledAt)>=Date.now()-RETENTION_MS).slice(-MAX_ROWS)));
   return Object.freeze({
     systemId,accountId:String(accountId),storageKey:namespace.outcomes,
     record(profile,outcome={}){
