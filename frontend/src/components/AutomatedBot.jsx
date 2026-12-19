@@ -64,7 +64,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const [researchCycle, setResearchCycle] = useState(null)
   
   const logRef = useRef(null); const wsRef = useRef(null); const isRunningRef = useRef(false); const reqIdRef = useRef(1)
-  const tickDataRef = useRef({}); const historyBufferLimitRef = useRef(MARKET_TICK_BUFFER_SIZE); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const historySeededAtRef = useRef({}); const feedRetryAtRef = useRef({}); const historyRequestAtRef = useRef({}); const marketSubscriptionIdsRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
+  const tickDataRef = useRef({}); const historyBufferLimitRef = useRef(MARKET_TICK_BUFFER_SIZE); const liveTickDataRef = useRef({}); const liveTickTimesRef = useRef({}); const pipSizeBySymbolRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const historySeededAtRef = useRef({}); const feedRetryAtRef = useRef({}); const feedFirstTickAtRef = useRef({}); const feedWatchdogRef = useRef(null); const historyRequestAtRef = useRef({}); const marketSubscriptionIdsRef = useRef({}); const currentStakeRef = useRef(1.00); const lastOverEntryTickRef = useRef({}); const sessionPLRef = useRef(0.00)
   const totalTradesRef = useRef(0); const winsRef = useRef(0); const lossesRef = useRef(0)
   const recoveryLedgerRef = useRef(createRecoveryLedger(1))
   const historyLoadedRef = useRef(false)
@@ -148,9 +148,24 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           feedRetryAtRef.current = {}; historyRequestAtRef.current = {}; marketSubscriptionIdsRef.current = {}
           latestResearchRef.current = { updatedAt: 0, candidates: [], marketCount: 0 }
           setResearchMarketCount(0); setResearchDiagnostics([]); setResearchCycle(null); setBestMarket('Scanning...')
+          feedFirstTickAtRef.current = {}
+          const accountLabel = accountType === 'demo' ? 'DEMO' : 'REAL'
+          addLog(`[${accountLabel}] WebSocket connected. Requesting live ticks from all 13 markets; waiting for actual tick messages.`)
           for (const [, symbol] of UNIQUE_MARKETS) {
-            try { ws.send(JSON.stringify({ ticks: symbol, subscribe: 1, req_id: reqIdRef.current++ })) } catch {}
+            try { ws.send(JSON.stringify({ ticks: symbol, subscribe: 1, req_id: reqIdRef.current++ })) }
+            catch (error) { addLog(`[${accountLabel}] ${symbol}: LIVE SUBSCRIPTION SEND FAILED — ${String(error?.message || error).slice(0,100)}.`) }
           }
+          if (feedWatchdogRef.current) clearInterval(feedWatchdogRef.current)
+          feedWatchdogRef.current = setInterval(() => {
+            if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return
+            const now = Date.now()
+            const fresh = UNIQUE_MARKETS.filter(([, sym]) => now - Number(lastLiveAtRef.current[sym] || 0) <= 15000 && Number(lastLiveAtRef.current[sym] || 0) > 0)
+            const stale = UNIQUE_MARKETS.filter(([, sym]) => Number(lastLiveAtRef.current[sym] || 0) > 0 && now - Number(lastLiveAtRef.current[sym] || 0) > 15000)
+            const never = UNIQUE_MARKETS.filter(([, sym]) => !lastLiveAtRef.current[sym])
+            addLog(`[${accountLabel}] LIVE DATA CHECK: ${fresh.length}/13 fresh (tick received within 15s); ${stale.length} stale; ${never.length} never received a tick.`)
+            if (never.length) addLog(`[${accountLabel}] No tick yet: ${never.map(([, sym]) => sym).join(', ')}.`)
+            if (stale.length) addLog(`[${accountLabel}] Tick feed stale: ${stale.map(([, sym]) => sym).join(', ')}.`)
+          }, 15000)
           void loadAllHistory()
           reconnectAttemptsRef.current = 0
           if (isRunningRef.current) addLog('Deriv connection established; restoring market feeds.')
@@ -191,6 +206,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
               if (Number.isInteger(tickPipSize) && tickPipSize >= 0 && tickPipSize <= 10) pipSizeBySymbolRef.current[symbol] = tickPipSize
               const tickAt=Date.now()
               if (msg.subscription?.id) marketSubscriptionIdsRef.current[symbol] = msg.subscription.id
+              if (!feedFirstTickAtRef.current[symbol]) {
+                feedFirstTickAtRef.current[symbol] = tickAt
+                addLog(`[${accountType === 'demo' ? 'DEMO' : 'REAL'}] ${symbol}: FIRST LIVE TICK RECEIVED (quote ${msg.tick.quote}).`)
+              }
               liveTickTimesRef.current[symbol] = [...(liveTickTimesRef.current[symbol]||[]),tickAt].slice(-200)
               if (historySeededRef.current[symbol]) {
                 tickDataRef.current[symbol] = appendTickBuffer(tickDataRef.current[symbol], msg.tick.quote, historyBufferLimitRef.current)
@@ -222,8 +241,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
             pendingSettlement.subscriptionId = null
           }
           if (pingIntervalRef.current) { clearInterval(pingIntervalRef.current); pingIntervalRef.current = null }
+          if (feedWatchdogRef.current) { clearInterval(feedWatchdogRef.current); feedWatchdogRef.current = null }
           historyLoadedRef.current = false
           historyLoadInFlightRef.current = false
+          addLog(`[${accountType === 'demo' ? 'DEMO' : 'REAL'}] WebSocket closed; live market data interrupted. All 13 feeds will be checked again after reconnect.`)
           liveTickDataRef.current = {}
           liveTickTimesRef.current = {}
           pipSizeBySymbolRef.current = {}
@@ -282,6 +303,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
       accountBalanceRef.current = null
       if (wsRef.current) { const oldSocket = wsRef.current; wsRef.current = null; oldSocket.close() }
       if (pingIntervalRef.current) { clearInterval(pingIntervalRef.current); pingIntervalRef.current = null }
+      if (feedWatchdogRef.current) { clearInterval(feedWatchdogRef.current); feedWatchdogRef.current = null }
       document.removeEventListener('visibilitychange', handleVisibility)
     }
   }, [token, accountId])
