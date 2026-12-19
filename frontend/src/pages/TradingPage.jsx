@@ -9,6 +9,7 @@ import AutomatedBot from '../components/AutomatedBot'
 import AutoDAI from '../components/AutoDAI'
 import AppSettings from '../components/Settings'
 import TradeHistory from '../components/TradeHistory'
+import { readPreferences, subscribePreferences, unlockNotificationAudio } from '../services/appPreferences'
 
 const menuItems = [
   { name: 'Analysis Tool', icon: BarChart3, id: 'analysis' },
@@ -42,6 +43,20 @@ export default function TradingPage() {
   const [aiLogs, setAiLogs] = useState([])
   const [finalSignal, setFinalSignal] = useState(null)
   const intervalRef = useRef(null)
+
+  useEffect(() => {
+    const applyTheme = () => { document.documentElement.dataset.theme = readPreferences().theme }
+    applyTheme()
+    const unsubscribe = subscribePreferences(applyTheme)
+    const unlockAudio = () => unlockNotificationAudio()
+    window.addEventListener('pointerdown', unlockAudio, { once: true, capture: true })
+    window.addEventListener('keydown', unlockAudio, { once: true, capture: true })
+    return () => {
+      unsubscribe()
+      window.removeEventListener('pointerdown', unlockAudio, true)
+      window.removeEventListener('keydown', unlockAudio, true)
+    }
+  }, [])
 
   const getAccountTypeFromId = (id) => {
     if (!id) return 'real'
