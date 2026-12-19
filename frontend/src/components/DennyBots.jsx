@@ -351,7 +351,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
 
         const profit = parseFloat(contractResult.profit || 0)
         const isWin = profit > 0
-        const recordedTrade = recordTradeResult({ system: 'Denny Bots', contractId: contractResult.contract_id, stake: executedStake, profit, executedAt, settledAt: Date.now(), market: executionSignal.market, contract: `${executionSignal.tradeType || ''} / ${executionSignal.option || ''}` })
+        const recordedTrade = recordTradeResult({ system: 'Denny Bots', contractId: contractResult.contract_id, stake: executedStake, profit, currency, executedAt, settledAt: Date.now(), market: executionSignal.market, contract: `${executionSignal.tradeType || ''} / ${executionSignal.option || ''}` })
         if (recordedTrade) playTradeResultSound(profit)
         const performance = recordContractOutcome(executionSignal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Denny Bots' })
         if (performance) addLog(`Thamira history: ${performance.trades} settled for this exact setup; win rate ${performance.winRate === null ? 'n/a' : (performance.winRate * 100).toFixed(1) + '%'}.`)
