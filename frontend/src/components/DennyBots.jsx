@@ -339,13 +339,12 @@ export default function DennyBots({ token, accountId, currency = 'USD', balanceR
         const finalEntryCheck = validateEntryWindow(executionSignal, { maxSignalAgeMs: 15000, proposalBudgetMs: 300, minimumRemainingMs: 250 })
         if (!finalEntryCheck.valid) { addLog(`Entry expired before purchase: ${finalEntryCheck.reason}`); continue }
         addLog('Proposal received. Sending purchase request...')
-        const executedStake = Number(currentStakeRef.current)
+        const requestedExecutionStake = Number(currentStakeRef.current)
         const buyRes = await wsRequest({ buy: proposal.id, price: Number(proposal.ask_price) })
-        const executedAt = Date.now()
+        const executedStake = Number(buyRes.buy?.buy_price ?? requestedExecutionStake)
+        const executedAt = Number(buyRes.buy?.purchase_time) > 0 ? Number(buyRes.buy.purchase_time) * 1000 : Date.now()
         if (!buyRes.buy?.contract_id) throw new Error('Deriv did not confirm the purchase. Check your account statement before retrying.')
-        if (!isRunningRef.current) break
-
-        addLog(`✅ Contract purchased: ${buyRes.buy.contract_id}`)
+\n        addLog(`✅ Contract purchased: ${buyRes.buy.contract_id}`)
         const contractResult = await monitorContract(buyRes.buy.contract_id)
         if (!contractResult) break
 
