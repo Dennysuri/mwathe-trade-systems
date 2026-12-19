@@ -67,15 +67,15 @@ function getAudioContext() {
 
 export function unlockNotificationAudio() {
   const context = getAudioContext()
-  if (!context) return false
+  if (!context) return Promise.resolve(false)
   try {
     const oscillator = context.createOscillator()
     const gain = context.createGain()
     gain.gain.setValueAtTime(0.0001, context.currentTime)
     oscillator.connect(gain); gain.connect(context.destination)
     oscillator.start(); oscillator.stop(context.currentTime + 0.015)
-    return true
-  } catch { return false }
+    return context.resume().then(() => context.state === 'running').catch(() => false)
+  } catch { return Promise.resolve(false) }
 }
 
 export function playTradeResultSound(profit) {
