@@ -10,6 +10,7 @@ import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome }
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateAutoExit } from '../services/autoExitManager'
+import { recordTradeResult, playTradeResultSound } from '../services/appPreferences'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
@@ -566,7 +567,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         const entryCheck = validateEntryWindow(signal, { maxSignalAgeMs: 1500, proposalBudgetMs: 300, minimumRemainingMs: 250 })
         if (!entryCheck.valid) { ; continue }
         
+        const executedStake = Number(currentStakeRef.current)
         const buyRes = await wsRequest({ buy: proposalRes.proposal.id, price: proposalRes.proposal.ask_price })
+        const executedAt = Date.now()
         addLog(`Trade opened: ${signal.market} — ${signal.option} — ${requestedStake.toFixed(2)}.`)
         if (signal.tradeType === 'Digits') {
           const evidence = signal.evidence || {}
@@ -576,6 +579,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
 
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
         const profit = parseFloat(contractResult.profit || 0); const isWin = profit > 0
+        recordTradeResult({ system: 'Automated Bot', contractId: contractResult.contract_id, stake: executedStake, profit, executedAt, settledAt: Date.now(), market: signal.market, contract: `${signal.tradeType} / ${signal.option}` })
+        playTradeResultSound(profit)
         let settledDigit = null
         const settlementPrice = contractResult.exit_tick_display_value ?? contractResult.exit_tick
         if (signal.tradeType === 'Digits' && settlementPrice !== undefined && settlementPrice !== null
