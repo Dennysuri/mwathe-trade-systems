@@ -425,8 +425,8 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     const config = configRef.current
     session.totalTrades += 1
     const settledSignal = pendingEntryRef.current || {}
-    recordTradeResult({ system: 'AutoD AI', contractId: contract.contract_id || settledSignal.contractId, stake: Number(settledSignal.stake ?? session.stake), profit, executedAt: settledSignal.executedAt, settledAt: Date.now(), market: settledSignal.symbol, contract: `${settledSignal.tradeType || ''} / ${settledSignal.option || ''}` })
-    playTradeResultSound(profit)
+    const recordedTrade = recordTradeResult({ system: 'AutoD AI', contractId: contract.contract_id || settledSignal.contractId, stake: Number(settledSignal.stake ?? session.stake), profit, executedAt: settledSignal.executedAt, settledAt: Date.now(), market: settledSignal.symbol, contract: `${settledSignal.tradeType || ''} / ${settledSignal.option || ''}` })
+    if (recordedTrade) playTradeResultSound(profit)
     const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI', accountType: /^VRTC/i.test(String(accountId || '')) ? 'demo' : 'real', quote: settledSignal.quote })
     recordAdaptiveOutcome(settledSignal, { profit, stake: session.stake, bot: 'AutoD AI' })
     recoveryLedgerRef.current = recordRecoveryOutcome(recoveryLedgerRef.current, { profit, baseStakeWinProfit: Number(settledSignal.baseStakeWinProfit) || 0 })
