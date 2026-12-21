@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, ShieldCheck, Zap } from 'lucide-react'
 import { buildProposal, VOLATILITY_MARKETS } from '../services/tradingCore'
-import { validateEntryWindow } from '../services/strategyIntelligence'
+import { validateEntryWindow, evaluateDigitHoldoutGate } from '../services/strategyIntelligence'
 import { evaluateForwardCalibrationGate } from '../services/forwardCalibrationGate'
 import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
 import { rankLiveStrategyUniverse } from '../services/strategyUniverse'
@@ -10,6 +10,7 @@ import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome }
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateAutoExit } from '../services/autoExitManager'
+import { recordTradeResult, playTradeResultSound } from '../services/appPreferences'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
@@ -47,7 +48,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const [isRunning, setIsRunning] = useState(false)
   const [hasUnsettledContract, setHasUnsettledContract] = useState(false)
   const [validationError, setValidationError] = useState('')
-  const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:automated-bot-logs:v1') || 'null') || ['System initialized.'] } catch { return ['System initialized.'] } })
+  const [logs, setLogs] = useState(['System initialized.'])
   const [currentPL, setCurrentPL] = useState(0.00)
   const [accountBalance, setAccountBalance] = useState(null)
   const [totalTrades, setTotalTrades] = useState(0)
@@ -61,6 +62,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const [researchCycle, setResearchCycle] = useState(null)
   
   const logRef = useRef(null); const wsRef = useRef(null); const isRunningRef = useRef(false); const reqIdRef = useRef(1)
+  const pipSizeBySymbolRef = useRef({});
   const tickDataRef = useRef({}); const liveTickDataRef = useRef({}); const historySeededRef = useRef({}); const pendingLiveTicksRef = useRef({}); const lastLiveAtRef = useRef({}); const liveTickCountRef = useRef({}); const currentStakeRef = useRef(1.00); const sessionPLRef = useRef(0.00)
   const totalTradesRef = useRef(0); const winsRef = useRef(0); const lossesRef = useRef(0)
   const recoveryLedgerRef = useRef(createRecoveryLedger(1))
@@ -87,7 +89,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const activeRule = getTimeframeRule(tradeType, subTradeType)
   const activeTimeframeUnit = activeRule.units.includes(timeframeUnit) ? timeframeUnit : activeRule.defaultUnit
   const addLog = (msg) => setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-250))
-  useEffect(() => { try { localStorage.setItem('mwathe:automated-bot-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
+  // Log feeds are intentionally memory-only: a full page reload starts a fresh display.
+  useEffect(() => { try { localStorage.removeItem('mwathe:automated-bot-logs:v1') } catch {} }, [])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
@@ -154,6 +157,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
             }
             if (msg.msg_type === 'tick' && msg.tick?.symbol) {
               const symbol = msg.tick.symbol
+              if (msg.tick.pip_size !== undefined && msg.tick.pip_size !== null
+                  && Number.isInteger(Number(msg.tick.pip_size)) && Number(msg.tick.pip_size) >= 0 && Number(msg.tick.pip_size) <= 10) {
+                pipSizeBySymbolRef.current[symbol] = Number(msg.tick.pip_size)
+              }
               if (historySeededRef.current[symbol]) {
                 tickDataRef.current[symbol] = appendTickBuffer(tickDataRef.current[symbol], msg.tick.quote)
                 liveTickDataRef.current[symbol] = appendTickBuffer(liveTickDataRef.current[symbol], msg.tick.quote)
@@ -187,6 +194,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           historyLoadedRef.current = false
           historyLoadInFlightRef.current = false
           liveTickDataRef.current = {}
+          pipSizeBySymbolRef.current = {}
           liveTickCountRef.current = {}
           lastLiveAtRef.current = {}
           historySeededRef.current = {}
@@ -370,6 +378,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
   const scanMarkets = async () => {
     const markets = UNIQUE_MARKETS.map(([name, symbol]) => ({
       name, symbol, prices: tickDataRef.current[symbol] || [], livePrices: liveTickDataRef.current[symbol] || [],
+      pipSize: pipSizeBySymbolRef.current[symbol],
       lastLiveAt: lastLiveAtRef.current[symbol] || 0,
       liveTicks: liveTickCountRef.current[symbol] || 0
     }))
@@ -496,42 +505,38 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         balanceWaitLoggedRef.current = false
         setBestMarket(currentTarget.marketName); setConfluenceScore(currentTarget.score)
         
-        // Reprice a bounded number of times because payout can vary with stake.
-        // Do not mutate the live stake until one quote agrees with its recovery size.
-        let requestedStake = roundStake(currentStakeRef.current)
-        let proposalRes = null
-        let quoteRecovery = null
-        let quoteConverged = false
-        for (let quoteAttempt = 0; quoteAttempt < 3; quoteAttempt++) {
-          proposalRes = await wsRequest(buildProposal(signal, requestedStake))
-          if (!isRunningRef.current) break
-          const quoteAsk = Number(proposalRes.proposal?.ask_price)
-          const quotePayout = Number(proposalRes.proposal?.payout)
-          const quoteNetRate = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : 0
-          quoteRecovery = nextRecoveryStake(recoveryLedgerRef.current, {
-            baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
-            netProfitPerUnit: quoteNetRate
-          })
-          if (!quoteRecovery.allowed) {
-            addLog('Recovery limit reached; no further entry will be placed.')
-            isRunningRef.current = false; setIsRunning(false); break
-          }
-          if (Math.abs(quoteRecovery.stake - requestedStake) < 0.01) {
-            quoteConverged = true
-            break
-          }
-          const riskAtRecoveryStake = evaluateAccountRisk({ balance: accountBalanceRef.current, sessionPL: sessionPLRef.current, targetProfit, stopLoss, nextStake: quoteRecovery.stake })
-          if (!riskAtRecoveryStake.allowEntry) {
-            addLog('Recovery stake exceeds the account risk limit; trading stopped.')
-            isRunningRef.current = false; setIsRunning(false); break
-          }
-          requestedStake = roundStake(quoteRecovery.stake)
-        }
+        // The stake was calculated once after the previous settlement. Quote
+        // validation must not apply martingale a second time or replace it with
+        // a quote-derived deficit stake.
+        const requestedStake = roundStake(currentStakeRef.current)
+        const proposalRes = await wsRequest(buildProposal(signal, requestedStake))
         if (!isRunningRef.current) break
-        if (!quoteConverged || !proposalRes?.proposal || !quoteRecovery) {
-          
-          await new Promise(resolve => setTimeout(resolve, 500))
-          continue
+        const quoteAsk = Number(proposalRes.proposal?.ask_price)
+        const quotePayout = Number(proposalRes.proposal?.payout)
+        const quoteNetRate = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : 0
+        if (!(quoteNetRate > 0)) {
+          addLog('Quoted contract has no positive net return; new entries stopped.')
+          isRunningRef.current = false; setIsRunning(false); break
+        }
+        if (signal.tradeType === 'Digits' && signal.subTradeType === 'Over/Under') {
+          const digitGate = evaluateDigitHoldoutGate(signal.evidence, proposalRes.proposal)
+          if (!digitGate.allowed) {
+            const noticeKey = `digit-holdout:${signal.symbol}:${digitGate.reason}`
+            if (lastCalibrationNoticeRef.current !== noticeKey) {
+              addLog(`Waiting for digit validation: ${digitGate.reason}`)
+              lastCalibrationNoticeRef.current = noticeKey
+            }
+            await new Promise(resolve => setTimeout(resolve, 1000))
+            continue
+          }
+        }
+        const riskAtQuotedStake = evaluateAccountRisk({
+          balance: accountBalanceRef.current, sessionPL: sessionPLRef.current,
+          targetProfit, stopLoss, nextStake: requestedStake
+        })
+        if (!riskAtQuotedStake.allowEntry) {
+          addLog(`${riskAtQuotedStake.message}; new entries stopped.`)
+          isRunningRef.current = false; setIsRunning(false); break
         }
         currentStakeRef.current = requestedStake
         setCurrentStake(requestedStake)
@@ -562,11 +567,30 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         const entryCheck = validateEntryWindow(signal, { maxSignalAgeMs: 1500, proposalBudgetMs: 300, minimumRemainingMs: 250 })
         if (!entryCheck.valid) { ; continue }
         
+        const requestedExecutionStake = Number(currentStakeRef.current)
         const buyRes = await wsRequest({ buy: proposalRes.proposal.id, price: proposalRes.proposal.ask_price })
+        const executedStake = Number(buyRes.buy?.buy_price ?? requestedExecutionStake)
+        const executedAt = Number(buyRes.buy?.purchase_time) > 0 ? Number(buyRes.buy.purchase_time) * 1000 : Date.now()
         addLog(`Trade opened: ${signal.market} — ${signal.option} — ${requestedStake.toFixed(2)}.`)
-        
+        if (signal.tradeType === 'Digits') {
+          const evidence = signal.evidence || {}
+          const pct = value => Number.isFinite(Number(value)) ? `${(Number(value) * 100).toFixed(1)}%` : 'n/a'
+          addLog(`Digit evidence: pip ${signal.pipSize ?? 'unknown'}; last digit ${signal.entryDigit ?? 'unknown'}; barrier ${signal.barrier}; sample ${evidence.sampleSize ?? 0}; observed ${pct(evidence.observedRate)}; lower bound ${pct(evidence.lowerBound)}; baseline ${pct(evidence.baseline)}.`)
+        }
+
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
         const profit = parseFloat(contractResult.profit || 0); const isWin = profit > 0
+        const recordedTrade = recordTradeResult({ system: 'Automated Bot', contractId: contractResult.contract_id, stake: executedStake, profit, currency: proposalRes.proposal.currency || 'USD', executedAt, settledAt: Date.now(), market: signal.market, contract: `${signal.tradeType} / ${signal.option}` })
+        if (recordedTrade) playTradeResultSound(profit)
+        let settledDigit = null
+        const settlementPrice = contractResult.exit_tick_display_value ?? contractResult.exit_tick
+        if (signal.tradeType === 'Digits' && settlementPrice !== undefined && settlementPrice !== null
+            && Number.isFinite(Number(settlementPrice))) {
+          const precision = Number.isInteger(Number(signal.pipSize)) ? Number(signal.pipSize) : null
+          const displayPrice = precision === null ? String(settlementPrice) : Number(settlementPrice).toFixed(precision)
+          const decimals = displayPrice.includes('.') ? displayPrice.split('.').at(-1) : displayPrice
+          settledDigit = Number(decimals.slice(-1))
+        }
         recordContractOutcome(signal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Automated Bot', accountType, quote: proposalRes.proposal })
         recordAdaptiveOutcome(signal, { profit, stake: currentStakeRef.current, score: currentTarget.score, bot: 'Automated Bot' })
         
@@ -585,7 +609,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
         setWins(winsRef.current)
         setLosses(lossesRef.current)
         setCurrentPL(sessionPLRef.current)
-        addLog(`${isWin ? 'WIN' : 'LOSS'} ${profit >= 0 ? '+' : '-'}${Math.abs(profit).toFixed(2)} | Session P/L ${sessionPLRef.current.toFixed(2)}.`)
+        addLog(`${isWin ? 'WIN' : 'LOSS'} ${profit >= 0 ? '+' : '-'}${Math.abs(profit).toFixed(2)}${settledDigit === null ? '' : ` | Settled digit ${settledDigit}`} | Session P/L ${sessionPLRef.current.toFixed(2)}.`)
         const quotedAsk = Number(proposalRes.proposal.ask_price)
         const quotedPayout = Number(proposalRes.proposal.payout)
         const netProfitPerUnit = quotedAsk > 0 && quotedPayout > quotedAsk ? (quotedPayout - quotedAsk) / quotedAsk : 0
@@ -593,16 +617,27 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', b
           profit, baseStakeWinProfit: (parseFloat(stake) || 1) * netProfitPerUnit
         })
         const recoveryDecision = nextRecoveryStake(recoveryLedgerRef.current, {
-          baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
-          netProfitPerUnit
+          baseStake: parseFloat(stake) || 1,
+          currentStake: currentStakeRef.current,
+          martingaleFactor: parseFloat(martingaleFactor) || 1,
+          netProfitPerUnit,
+          maxMultiplier: 3
         })
         if (!recoveryDecision.allowed) {
-          addLog('Recovery limit reached; new entries stopped.')
+          addLog(`Recovery stopped: ${recoveryDecision.reason || 'configured stake ceiling reached'}`)
           isRunningRef.current = false; setIsRunning(false); break
         }
-        
+
+        const settledStake = currentStakeRef.current
         currentStakeRef.current = recoveryDecision.stake
         setCurrentStake(currentStakeRef.current)
+        if (recoveryDecision.recovered) {
+          addLog(`Recovery complete; next stake reset to base ${recoveryDecision.stake.toFixed(2)}.`)
+        } else if (profit <= 0) {
+          addLog(`Martingale: ${settledStake.toFixed(2)} × ${Math.min(3, Math.max(1, parseFloat(martingaleFactor) || 1)).toFixed(2)} → ${recoveryDecision.stake.toFixed(2)} (3x cap).`)
+        } else {
+          addLog(`Partial recovery win; retaining stake ${recoveryDecision.stake.toFixed(2)}.`)
+        }
         if (sessionPLRef.current >= parseFloat(targetProfit)) { addLog(`Profit target reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         if (sessionPLRef.current <= -parseFloat(stopLoss)) { addLog(`Configured loss limit reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         await new Promise(r => setTimeout(r, 250))

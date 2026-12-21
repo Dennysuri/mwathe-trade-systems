@@ -6,6 +6,7 @@ import { evaluateStrategyEnsemble, validateEntryWindow } from '../services/strat
 import { recordContractOutcome, getForwardContractCalibration } from '../services/contractOutcomeIntelligence'
 import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome } from '../services/adaptiveTradingIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
+import { recordTradeResult, playTradeResultSound } from '../services/appPreferences'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { seedMarketHistory, recordMarketTick, getMarketBehaviorProfile, isMarketFresh, resetMarketBehaviorProfiles } from '../services/marketBehaviorIntelligence'
 import { assessCandidateConfidence, rankValidatedCandidates } from '../services/candidateDecisionIntelligence'
@@ -49,7 +50,7 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
   const [stopLoss, setStopLoss] = useState('10.00')
   const [isRunning, setIsRunning] = useState(false)
   const [validationError, setValidationError] = useState('')
-  const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:autod-ai-logs:v1') || 'null') || ['AI Core initialized.'] } catch { return ['AI Core initialized.'] } })
+  const [logs, setLogs] = useState(['AI Core initialized.'])
   const [currentPL, setCurrentPL] = useState(0.00)
   const [accountBalance, setAccountBalance] = useState(null)
   const [totalTrades, setTotalTrades] = useState(0)
@@ -89,7 +90,8 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
 
 
   const addLog = (msg) => setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-2000))
-  useEffect(() => { try { localStorage.setItem('mwathe:autod-ai-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
+  // Log feeds are intentionally memory-only: a full page reload starts a fresh display.
+  useEffect(() => { try { localStorage.removeItem('mwathe:autod-ai-logs:v1') } catch {} }, [])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
@@ -248,12 +250,12 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
                 }, 200)
               }
             }
-            if (msg.msg_type === 'buy') { if (msg.error) { const prior = Number(pendingEntryRef.current?.recoveryPreviousStake ?? pendingEntryRef.current?.stake ?? sessionRef.current.stake); sessionRef.current.stake = prior; setCurrentStake(prior); pendingEntryRef.current = null; addLog(`❌ Buy failed: ${msg.error.message || 'Deriv rejected the purchase'}`); setCurrentContract(null); if (isRunningRef.current) nextTradeTimer.current=setTimeout(()=>executeTrade(),1000) } else { setCurrentContract({ id: msg.buy.contract_id }); addLog(`✅ Contract: ${msg.buy.contract_id}`); websocket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: msg.buy.contract_id, subscribe: 1, req_id: Date.now() })) } }
+            if (msg.msg_type === 'buy') { if (msg.error) { const prior = Number(pendingEntryRef.current?.recoveryPreviousStake ?? pendingEntryRef.current?.stake ?? sessionRef.current.stake); sessionRef.current.stake = prior; setCurrentStake(prior); pendingEntryRef.current = null; addLog(`❌ Buy failed: ${msg.error.message || 'Deriv rejected the purchase'}`); setCurrentContract(null); if (isRunningRef.current) nextTradeTimer.current=setTimeout(()=>executeTrade(),1000) } else { if (pendingEntryRef.current) pendingEntryRef.current = { ...pendingEntryRef.current, stake: Number(msg.buy.buy_price ?? pendingEntryRef.current.stake), executedAt: Number(msg.buy.purchase_time) > 0 ? Number(msg.buy.purchase_time) * 1000 : Date.now(), contractId: msg.buy.contract_id }; setCurrentContract({ id: msg.buy.contract_id }); addLog(`✅ Contract: ${msg.buy.contract_id}`); websocket.send(JSON.stringify({ proposal_open_contract: 1, contract_id: msg.buy.contract_id, subscribe: 1, req_id: Date.now() })) } }
             if (msg.msg_type === 'proposal_open_contract') {
               if (!msg.error && msg.proposal_open_contract) {
                 const contract = msg.proposal_open_contract
                 if (contract.is_sold || contract.is_expired) {
-                  handleContractResult(parseFloat(contract.profit))
+                  handleContractResult(parseFloat(contract.profit), contract)
                   setCurrentContract(null)
                   autoExitRequestedRef.current.delete(contract.contract_id)
                 } else {
@@ -418,11 +420,13 @@ export default function AutoDAI({ token, accountId, balanceReady = false, onBala
     } catch (error) { addLog(`⛔ ${error.message}`); nextTradeTimer.current = setTimeout(() => runResearchCycle(), 1000) }
   }
 
-  const handleContractResult = (profit) => {
+  const handleContractResult = (profit, contract = {}) => {
     const session = sessionRef.current
     const config = configRef.current
     session.totalTrades += 1
     const settledSignal = pendingEntryRef.current || {}
+    const recordedTrade = recordTradeResult({ system: 'AutoD AI', contractId: contract.contract_id || settledSignal.contractId, stake: Number(settledSignal.stake ?? session.stake), profit, currency: accountCurrencyRef.current, executedAt: settledSignal.executedAt, settledAt: Date.now(), market: settledSignal.symbol, contract: `${settledSignal.tradeType || ''} / ${settledSignal.option || ''}` })
+    if (recordedTrade) playTradeResultSound(profit)
     const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI', accountType: /^VRTC/i.test(String(accountId || '')) ? 'demo' : 'real', quote: settledSignal.quote })
     recordAdaptiveOutcome(settledSignal, { profit, stake: session.stake, bot: 'AutoD AI' })
     recoveryLedgerRef.current = recordRecoveryOutcome(recoveryLedgerRef.current, { profit, baseStakeWinProfit: Number(settledSignal.baseStakeWinProfit) || 0 })

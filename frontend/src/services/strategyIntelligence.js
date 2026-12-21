@@ -41,50 +41,129 @@ function digitStrategies(prices, config) {
   const sub = config.subTradeType;
   const opts = sub === 'Over/Under' ? ['Over', 'Under']
     : sub === 'Matches/Differs' ? ['Matches', 'Differs'] : ['Even', 'Odd'];
+
+  // Choose the candidate using only the earlier 75% of the window. The final
+  // 25% is held out and must independently confirm the same fixed contract.
+  const splitIndex = Math.floor(digits.length * 0.75);
+  const trainingDigits = digits.slice(0, splitIndex);
+  const holdoutDigits = digits.slice(splitIndex);
   const base = option => sub === 'Over/Under'
     ? (option === 'Over' ? (9 - target) / 10 : target / 10)
     : sub === 'Matches/Differs' ? (option === 'Matches' ? 0.1 : 0.9) : 0.5;
-  const counts = Object.fromEntries(opts.map(o => [o, 0]));
-  digits.forEach(d => {
-    if (sub === 'Over/Under') { if (d > target) counts.Over++; if (d < target) counts.Under++; }
-    else if (sub === 'Matches/Differs') { if (d === target) counts.Matches++; else counts.Differs++; }
-    else counts[d % 2 === 0 ? 'Even' : 'Odd']++;
-  });
-  const frequency = opts.map(option => {
-    const p = digits.length ? counts[option] / digits.length : 0;
-    const interval = wilson(counts[option], digits.length);
-    return { option, observed: p, baseline: base(option), lower: interval.lower, upper: interval.upper, edge: p - base(option) };
-  });
-  const latest = digits.at(-1);
-  const transitionDigits = [];
-  for (let i = 0; i < digits.length - 1; i++) if (digits[i] === latest) transitionDigits.push(digits[i + 1]);
-  const conditional = opts.map(option => {
-    const hits = transitionDigits.filter(d => sub === 'Over/Under' ? (option === 'Over' ? d > target : d < target)
-      : sub === 'Matches/Differs' ? (option === 'Matches' ? d === target : d !== target)
-        : option === 'Even' ? d % 2 === 0 : d % 2 === 1).length;
-    const interval = wilson(hits, transitionDigits.length);
-    return { option, observed: transitionDigits.length ? hits / transitionDigits.length : 0, baseline: base(option), lower: interval.lower, upper: interval.upper, observations: transitionDigits.length };
-  });
   const eventMatches = (digit, option) => sub === 'Over/Under'
     ? (option === 'Over' ? digit > target : digit < target)
     : sub === 'Matches/Differs'
       ? (option === 'Matches' ? digit === target : digit !== target)
       : option === 'Even' ? digit % 2 === 0 : digit % 2 === 1;
-  const recentDigits = digits.slice(-50);
-  const olderDigits = digits.slice(-100, -50);
+
+  const frequency = opts.map(option => {
+    const hits = trainingDigits.filter(d => eventMatches(d, option)).length;
+    const interval = wilson(hits, trainingDigits.length);
+    const observed = trainingDigits.length ? hits / trainingDigits.length : 0;
+    return { option, observed, baseline: base(option), lower: interval.lower, upper: interval.upper,
+      edge: observed - base(option) };
+  });
+  const holdout = opts.map(option => {
+    const hits = holdoutDigits.filter(d => eventMatches(d, option)).length;
+    const interval = wilson(hits, holdoutDigits.length);
+    const observed = holdoutDigits.length ? hits / holdoutDigits.length : 0;
+    return { option, observed, baseline: base(option), lower: interval.lower, upper: interval.upper,
+      edge: observed - base(option), observations: holdoutDigits.length };
+  });
+
+  // Conditional transitions are retained as diagnostics, not treated as
+  // independent authorization evidence.
+  const latest = trainingDigits.at(-1);
+  const transitionDigits = [];
+  for (let i = 0; i < trainingDigits.length - 1; i++) {
+    if (trainingDigits[i] === latest) transitionDigits.push(trainingDigits[i + 1]);
+  }
+  const conditional = opts.map(option => {
+    const hits = transitionDigits.filter(d => eventMatches(d, option)).length;
+    const interval = wilson(hits, transitionDigits.length);
+    return { option, observed: transitionDigits.length ? hits / transitionDigits.length : 0,
+      baseline: base(option), lower: interval.lower, upper: interval.upper,
+      observations: transitionDigits.length };
+  });
+
+  const recentDigits = trainingDigits.slice(-50);
+  const olderDigits = trainingDigits.slice(-100, -50);
   const stability = opts.map(option => {
     const recentObserved = recentDigits.filter(d => eventMatches(d, option)).length / Math.max(1, recentDigits.length);
     const olderObserved = olderDigits.filter(d => eventMatches(d, option)).length / Math.max(1, olderDigits.length);
     return { option, recentObserved, olderObserved, drift: Math.abs(recentObserved - olderObserved) };
   });
   return [
-    result('Observed frequency / Wilson confidence interval', 'digit-distribution', digits.length,
-      { options: frequency }, ['Live-window estimate only; overlapping rolling windows are not independent.']),
+    result('Training digit frequency / Wilson confidence interval', 'digit-distribution', trainingDigits.length,
+      { options: frequency }, ['Candidate selection uses only the earlier chronological training window.']),
+    result('Chronological held-out digit validation', 'digit-holdout', holdoutDigits.length,
+      { options: holdout }, ['The later holdout is not used to choose the candidate; it must confirm the selected contract.']),
     result('Conditional last-digit transition test', 'digit-transition', transitionDigits.length,
-      { conditioningDigit: latest, options: conditional }, ['Exploratory evidence only; never treated as an independent win-probability estimate.']),
-    result('Distribution stability', 'digit-drift', digits.length,
+      { conditioningDigit: latest, options: conditional }, ['Exploratory evidence only; never treated as independent win-probability evidence.']),
+    result('Training distribution stability', 'digit-drift', trainingDigits.length,
       { recentWindow: recentDigits.length, olderWindow: olderDigits.length, options: stability },
       ['Large recent-versus-prior drift reduces confidence; a regime change is not itself a directional prediction.'])
+  ];
+}
+function ema(values, period) {
+  if (!values.length) return 0;
+  const alpha = 2 / (period + 1);
+  return values.reduce((value, price, index) => index === 0 ? price : alpha * price + (1 - alpha) * value, 0);
+}
+
+function marketStructureStrategies(prices) {
+  const sample = prices.slice(-120);
+  const deltas = sample.slice(1).map((price, index) => price - sample[index]);
+  const atr = mean(deltas.map(Math.abs));
+  const ema20 = ema(sample.slice(-Math.min(120, sample.length)), 20);
+  const ema50 = ema(sample.slice(-Math.min(180, sample.length)), 50);
+  const priorPrices = sample.slice(0, -1).slice(-120);
+  const priorEma20 = ema(priorPrices, 20);
+  const priorEma50 = ema(priorPrices, 50);
+  const last = sample.at(-1);
+  const emaDirection = last > ema20 && ema20 > ema50 ? 'up'
+    : last < ema20 && ema20 < ema50 ? 'down' : 'mixed';
+  const cross = priorEma20 <= priorEma50 && ema20 > ema50 ? 'bullish'
+    : priorEma20 >= priorEma50 && ema20 < ema50 ? 'bearish' : 'none';
+
+  const priorRange = sample.slice(-32, -2);
+  const priorHigh = priorRange.length ? Math.max(...priorRange) : last;
+  const priorLow = priorRange.length ? Math.min(...priorRange) : last;
+  const buffer = Math.max(atr * 0.15, Number.EPSILON);
+  const lastTwo = sample.slice(-2);
+  const breakout = lastTwo.length === 2 && lastTwo.every(value => value > priorHigh + buffer) ? 'up'
+    : lastTwo.length === 2 && lastTwo.every(value => value < priorLow - buffer) ? 'down' : 'none';
+
+  const pivots = [];
+  for (let i = Math.max(2, sample.length - 60); i < sample.length - 2; i++) {
+    const before = sample.slice(i - 2, i), after = sample.slice(i + 1, i + 3);
+    if (before.every(v => sample[i] > v) && after.every(v => sample[i] >= v)) pivots.push({ type: 'high', value: sample[i], index: i });
+    if (before.every(v => sample[i] < v) && after.every(v => sample[i] <= v)) pivots.push({ type: 'low', value: sample[i], index: i });
+  }
+  const highs = pivots.filter(p => p.type === 'high').slice(-3);
+  const lows = pivots.filter(p => p.type === 'low').slice(-3);
+  const tolerance = Math.max(atr * 1.5, Math.abs(last) * 0.00001);
+  const doubleTop = highs.length >= 2 && Math.abs(highs.at(-1).value - highs.at(-2).value) <= tolerance
+    && last < highs.at(-1).value - tolerance * 0.25;
+  const doubleBottom = lows.length >= 2 && Math.abs(lows.at(-1).value - lows.at(-2).value) <= tolerance
+    && last > lows.at(-1).value + tolerance * 0.25;
+  const pattern = doubleTop ? 'double-top-reversal-watch'
+    : doubleBottom ? 'double-bottom-reversal-watch' : 'none';
+  const patternDirection = doubleTop ? 'down' : doubleBottom ? 'up' : 'none';
+  const patternConfirmed = patternDirection === 'up' ? breakout === 'up'
+    : patternDirection === 'down' ? breakout === 'down' : false;
+
+  return [
+    result('EMA 20/50 trend alignment', 'ema-trend', sample.length,
+      { ema20, ema50, last, direction: emaDirection, crossover: cross, aligned: emaDirection !== 'mixed' },
+      ['EMA is contextual trend evidence; a crossover alone is not an entry trigger.']),
+    result('Confirmed range breakout', 'breakout-confirmation', priorRange.length,
+      { direction: breakout, priorHigh, priorLow, confirmationCloses: breakout === 'none' ? 0 : 2, buffer, atr },
+      ['Requires two consecutive observed prices beyond the prior range plus a volatility-scaled buffer.']),
+    result('Swing structure / reversal patterns', 'chart-pattern', pivots.length,
+      { pattern, direction: patternDirection, confirmed: patternConfirmed,
+        swingHighs: highs.map(p => p.value), swingLows: lows.map(p => p.value), tolerance },
+      ['A detected formation is only a watch condition until a directional breakout confirms it.'])
   ];
 }
 
@@ -109,7 +188,8 @@ function priceStrategies(prices, config) {
       { volatility: vol, fastVolatility: stdev(fast), rangeHigh: high, rangeLow: low, rangePosition },
       ['Breakout classification requires instrument-specific validation.']),
     result('Change-point / regime stability', 'regime-change', deltas.length,
-      { fastVolatility: stdev(fast), slowVolatility: vol, volatilityRatio: vol ? stdev(fast) / vol : null, momentumShift: fastMean - slowMean })
+      { fastVolatility: stdev(fast), slowVolatility: vol, volatilityRatio: vol ? stdev(fast) / vol : null, momentumShift: fastMean - slowMean }),
+    ...marketStructureStrategies(prices)
   ];
 }
 
@@ -162,30 +242,47 @@ function rankOpportunity(strategies, config) {
       : options.reduce((a, b) => !a || (b.lower - b.baseline) > (a.lower - a.baseline) ? b : a, null);
     const transition = strategies.find(s => s.family === 'digit-transition');
     const conditional = transition?.metrics.options?.find(x => x.option === best?.option);
+    const holdout = strategies.find(s => s.family === 'digit-holdout')?.metrics.options?.find(x => x.option === best?.option);
     const stability = strategies.find(s => s.family === 'digit-drift')?.metrics.options?.find(x => x.option === best?.option);
     if (!best) return null;
     const conservativeEdge = Number(best.lower) - Number(best.baseline);
+    const holdoutConservativeEdge = Number(holdout?.lower) - Number(holdout?.baseline);
     const stabilityDrift = Number(stability?.drift || 0);
-    // Rank on the conservative Wilson lower bound, not the noisy point estimate.
-    // Conditional transitions remain diagnostics until independently validated.
-    const score = clamp(50 + Math.max(0, conservativeEdge) * 240 - stabilityDrift * 80, 0, 94);
+    // Both the training lower bound and a separate later holdout must clear the
+    // theoretical contract baseline. A high training rate alone is insufficient.
+    const score = clamp(50 + Math.max(0, conservativeEdge) * 120
+      + Math.max(0, holdoutConservativeEdge) * 120 - stabilityDrift * 80, 0, 94);
     return { option: best.option, score: Math.round(score),
-      supportingFamilies: [digit.family, 'digit-drift', ...(conditional?.observations >= 30 ? ['digit-transition'] : [])],
+      supportingFamilies: [digit.family, 'digit-holdout', 'digit-drift',
+        ...(conditional?.observations >= 30 ? ['digit-transition'] : [])],
       evidence: { observedRate: best.observed, lowerBound: best.lower, baseline: best.baseline,
         conservativeEdge, stabilityDrift, sampleSize: digit.sampleSize,
+        holdoutObservedRate: holdout?.observed ?? null,
+        holdoutLowerBound: holdout?.lower ?? null,
+        holdoutSamples: holdout?.observations ?? 0,
+        holdoutConservativeEdge: Number.isFinite(holdoutConservativeEdge) ? holdoutConservativeEdge : null,
         conditionalObservations: conditional?.observations || 0 },
-      note: 'Relative live-window ranking using a Wilson lower bound and distribution-drift penalty; not a calibrated win probability.' };
+      note: 'Chronological training/holdout validation with Wilson lower bounds; the score is a ranking index, not a win probability.' };
   }
   const momentum = strategies.find(s => s.family === 'momentum')?.metrics;
   const reversion = strategies.find(s => s.family === 'mean-reversion')?.metrics;
   const regime = strategies.find(s => s.family === 'volatility-regime')?.metrics;
+  const emaTrend = strategies.find(s => s.family === 'ema-trend')?.metrics;
+  const breakout = strategies.find(s => s.family === 'breakout-confirmation')?.metrics;
+  const pattern = strategies.find(s => s.family === 'chart-pattern')?.metrics;
   if (!momentum) return null;
   const direction = momentum.direction;
   const directionalAgreement = direction === 'up' ? momentum.upRate : direction === 'down' ? momentum.downRate : 0.5;
   const momentumStrength = Math.abs(momentum.momentum || 0) / Math.max(momentum.volatility || regime?.volatility || 0, Number.EPSILON);
   const rangeExtreme = Math.max(reversion?.rangePosition || 0.5, 1 - (reversion?.rangePosition || 0.5));
+  const emaAligned = emaTrend?.direction === direction && direction !== 'flat';
+  const emaConflict = emaTrend?.direction !== 'mixed' && direction !== 'flat' && emaTrend?.direction !== direction;
+  const breakoutAligned = breakout?.direction === direction && direction !== 'flat';
+  const breakoutConflict = breakout?.direction !== 'none' && direction !== 'flat' && breakout?.direction !== direction;
+  const patternConfirmed = Boolean(pattern?.confirmed && pattern?.direction === direction);
   const score = clamp(45 + Math.min(22, momentumStrength * 8) + Math.max(0, directionalAgreement - 0.5) * 70
-    + Math.max(0, rangeExtreme - 0.8) * 30, 0, 94);
+    + Math.max(0, rangeExtreme - 0.8) * 30 + (emaAligned ? 5 : 0) + (breakoutAligned ? 7 : 0)
+    + (patternConfirmed ? 4 : 0) - (emaConflict ? 10 : 0) - (breakoutConflict ? 18 : 0), 0, 94);
   let inferredOption;
   if (config.option && config.option !== 'Both') inferredOption = config.option;
   else if (config.tradeType === 'Ups & Downs') {
@@ -205,8 +302,12 @@ function rankOpportunity(strategies, config) {
   }
   return { option: inferredOption, direction, score: Math.round(score),
     supportingFamilies: strategies.map(s => s.family),
-    evidence: { directionalAgreement, momentumStrength, volatility: regime?.volatility ?? null, rangePosition: reversion?.rangePosition ?? null },
-    note: 'Relative multi-family setup score; not a calibrated probability.' };
+    evidence: { directionalAgreement, momentumStrength, volatility: regime?.volatility ?? null,
+      rangePosition: reversion?.rangePosition ?? null, emaDirection: emaTrend?.direction ?? 'unavailable',
+      emaAligned, emaConflict, breakoutDirection: breakout?.direction ?? 'unavailable',
+      breakoutAligned, breakoutConflict, pattern: pattern?.pattern ?? 'none',
+      patternConfirmed },
+    note: 'Relative multi-family setup score; EMA and confirmed structure are supporting evidence, not a calibrated probability.' };
 }
 
 export async function evaluateStrategyEnsemble(prices, config = {}) {
@@ -218,7 +319,9 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
     conviction: null, decision: 'COLLECTING'
   };
   const jobs = config.tradeType === 'Digits'
-    ? [() => digitStrategies(clean, config)]
+    // Price structure is retained as context for digit contracts only. It does
+    // not vote on Over/Under, Matches/Differs or Even/Odd outcomes.
+    ? [() => digitStrategies(clean, config), () => marketStructureStrategies(clean)]
     : [() => contractSpecificStrategies(clean, config)];
   const strategyGroups = await Promise.all(jobs.map(run => Promise.resolve().then(run)));
   const strategies = strategyGroups.flat();
@@ -232,7 +335,9 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
   // A neutral score or a noisy point estimate is not enough to authorize a candidate.
   const hasDigitStrategies = strategies.some(strategy => strategy.family === 'digit-distribution');
   const digitEvidenceBacked = !hasDigitStrategies || (Number(candidate?.evidence?.sampleSize) >= 200
-    && Number(candidate?.evidence?.conservativeEdge) > 0);
+    && Number(candidate?.evidence?.conservativeEdge) > 0
+    && Number(candidate?.evidence?.holdoutSamples) >= 50
+    && Number(candidate?.evidence?.holdoutConservativeEdge) > 0);
   const promising = Boolean(candidate && candidate.option !== 'Both' && candidate.score >= 50
     && digitEvidenceBacked && !historicallyWeak);
   return {
@@ -284,4 +389,42 @@ export function evaluateExpectedValue({ winProbability, netProfitOnWin, lossOnLo
   const expectedValue = lowerBound * win - (1 - lowerBound) * loss;
   return { valid: true, lowerBound, breakEvenProbability, expectedValue,
     positive: expectedValue > 0 && lowerBound > breakEvenProbability };
+}
+
+/**
+ * Require the chronological digit holdout's conservative lower bound to clear
+ * the actual Deriv quote's break-even rate plus a safety margin.
+ */
+export function evaluateDigitHoldoutGate(evidence = {}, quote = {}, {
+  minimumSamples = 50,
+  safetyMargin = 0.02
+} = {}) {
+  const sampleSize = Number(evidence.holdoutSamples);
+  const probabilityLowerBound = Number(evidence.holdoutLowerBound);
+  const askPrice = Number(quote.ask_price ?? quote.askPrice);
+  const payout = Number(quote.payout);
+  if (!Number.isFinite(sampleSize) || sampleSize < minimumSamples) {
+    return { allowed: false, reason: `Chronological holdout is incomplete (${Number.isFinite(sampleSize) ? sampleSize : 0}/${minimumSamples}).` };
+  }
+  if (!Number.isFinite(askPrice) || !Number.isFinite(payout) || askPrice <= 0 || payout <= askPrice) {
+    return { allowed: false, reason: 'The live quote has no valid positive net payout.' };
+  }
+  if (!Number.isFinite(probabilityLowerBound) || probabilityLowerBound < 0 || probabilityLowerBound > 1) {
+    return { allowed: false, reason: 'The chronological holdout has no valid conservative probability bound.' };
+  }
+  const breakEvenProbability = askPrice / payout;
+  const requiredProbability = breakEvenProbability + Math.max(0, Number(safetyMargin) || 0);
+  const expectedProfitAtLowerBound = probabilityLowerBound * (payout - askPrice)
+    - (1 - probabilityLowerBound) * askPrice;
+  const allowed = probabilityLowerBound > requiredProbability && expectedProfitAtLowerBound > 0;
+  return {
+    allowed,
+    reason: allowed ? 'Holdout clears quote break-even and safety margin.'
+      : 'Chronological holdout does not clear quote break-even plus the safety margin.',
+    sampleSize,
+    probabilityLowerBound,
+    breakEvenProbability,
+    requiredProbability,
+    expectedProfitAtLowerBound
+  };
 }
