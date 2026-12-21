@@ -22,6 +22,42 @@ test('digit ensemble runs independent research families in parallel and never ca
   assert.ok(result.strategies.every(s=>s.calibrated===false));
 });
 
+test('price ensemble includes EMA alignment and confirmed chart-structure diagnostics', async () => {
+  const prices = Array.from({ length: 300 }, (_, i) => 100 + i * 0.01 + Math.sin(i / 5) * 0.02);
+  const report = await evaluateStrategyEnsemble(prices, {
+    tradeType: 'Ups & Downs', subTradeType: 'Rise/Fall', option: 'Both'
+  });
+  const families = report.strategies.map(item => item.family);
+  assert.ok(families.includes('ema-trend'));
+  assert.ok(families.includes('breakout-confirmation'));
+  assert.ok(families.includes('chart-pattern'));
+  const ema = report.strategies.find(item => item.family === 'ema-trend');
+  assert.ok(['up', 'down', 'mixed'].includes(ema.metrics.direction));
+  assert.equal(report.tradable, false);
+});
+
+test('breakout confirmation compares the final two observations with a prior range that excludes both', async () => {
+  const prices = Array.from({ length: 100 }, (_, i) => i < 98 ? 100 + Math.sin(i / 3) * 0.02 : 102 + (i - 98) * 0.02);
+  const report = await evaluateStrategyEnsemble(prices, {
+    tradeType: 'Ups & Downs', subTradeType: 'Rise/Fall', option: 'Both'
+  });
+  const breakout = report.strategies.find(item => item.family === 'breakout-confirmation');
+  assert.equal(breakout.metrics.direction, 'up');
+  assert.equal(breakout.metrics.confirmationCloses, 2);
+});
+
+test('digit ensemble includes price-structure context without replacing digit-specific outcome evidence', async () => {
+  const prices = Array.from({ length: 300 }, (_, i) => 100 + (i % 10) / 100);
+  const report = await evaluateStrategyEnsemble(prices, {
+    tradeType: 'Digits', subTradeType: 'Even/Odd', option: 'Both', predictedDigit: 5
+  });
+  const families = report.strategies.map(item => item.family);
+  assert.ok(families.includes('digit-distribution'));
+  assert.ok(families.includes('ema-trend'));
+  assert.ok(families.includes('chart-pattern'));
+  assert.equal(report.candidate, null, 'Price context must not create a digit edge');
+});
+
 test('expected value uses payout-adjusted break-even and uncertainty', () => {
   const result=evaluateExpectedValue({winProbability:0.8,netProfitOnWin:0.2,lossOnLoss:1,uncertainty:0.1});
   assert.equal(result.positive,false);

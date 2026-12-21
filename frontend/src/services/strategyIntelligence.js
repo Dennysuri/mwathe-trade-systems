@@ -105,6 +105,68 @@ function digitStrategies(prices, config) {
       ['Large recent-versus-prior drift reduces confidence; a regime change is not itself a directional prediction.'])
   ];
 }
+function ema(values, period) {
+  if (!values.length) return 0;
+  const alpha = 2 / (period + 1);
+  return values.reduce((value, price, index) => index === 0 ? price : alpha * price + (1 - alpha) * value, 0);
+}
+
+function marketStructureStrategies(prices) {
+  const sample = prices.slice(-120);
+  const deltas = sample.slice(1).map((price, index) => price - sample[index]);
+  const atr = mean(deltas.map(Math.abs));
+  const ema20 = ema(sample.slice(-Math.min(120, sample.length)), 20);
+  const ema50 = ema(sample.slice(-Math.min(180, sample.length)), 50);
+  const priorPrices = sample.slice(0, -1).slice(-120);
+  const priorEma20 = ema(priorPrices, 20);
+  const priorEma50 = ema(priorPrices, 50);
+  const last = sample.at(-1);
+  const emaDirection = last > ema20 && ema20 > ema50 ? 'up'
+    : last < ema20 && ema20 < ema50 ? 'down' : 'mixed';
+  const cross = priorEma20 <= priorEma50 && ema20 > ema50 ? 'bullish'
+    : priorEma20 >= priorEma50 && ema20 < ema50 ? 'bearish' : 'none';
+
+  const priorRange = sample.slice(-32, -2);
+  const priorHigh = priorRange.length ? Math.max(...priorRange) : last;
+  const priorLow = priorRange.length ? Math.min(...priorRange) : last;
+  const buffer = Math.max(atr * 0.15, Number.EPSILON);
+  const lastTwo = sample.slice(-2);
+  const breakout = lastTwo.length === 2 && lastTwo.every(value => value > priorHigh + buffer) ? 'up'
+    : lastTwo.length === 2 && lastTwo.every(value => value < priorLow - buffer) ? 'down' : 'none';
+
+  const pivots = [];
+  for (let i = Math.max(2, sample.length - 60); i < sample.length - 2; i++) {
+    const before = sample.slice(i - 2, i), after = sample.slice(i + 1, i + 3);
+    if (before.every(v => sample[i] > v) && after.every(v => sample[i] >= v)) pivots.push({ type: 'high', value: sample[i], index: i });
+    if (before.every(v => sample[i] < v) && after.every(v => sample[i] <= v)) pivots.push({ type: 'low', value: sample[i], index: i });
+  }
+  const highs = pivots.filter(p => p.type === 'high').slice(-3);
+  const lows = pivots.filter(p => p.type === 'low').slice(-3);
+  const tolerance = Math.max(atr * 1.5, Math.abs(last) * 0.00001);
+  const doubleTop = highs.length >= 2 && Math.abs(highs.at(-1).value - highs.at(-2).value) <= tolerance
+    && last < highs.at(-1).value - tolerance * 0.25;
+  const doubleBottom = lows.length >= 2 && Math.abs(lows.at(-1).value - lows.at(-2).value) <= tolerance
+    && last > lows.at(-1).value + tolerance * 0.25;
+  const pattern = doubleTop ? 'double-top-reversal-watch'
+    : doubleBottom ? 'double-bottom-reversal-watch' : 'none';
+  const patternDirection = doubleTop ? 'down' : doubleBottom ? 'up' : 'none';
+  const patternConfirmed = patternDirection === 'up' ? breakout === 'up'
+    : patternDirection === 'down' ? breakout === 'down' : false;
+
+  return [
+    result('EMA 20/50 trend alignment', 'ema-trend', sample.length,
+      { ema20, ema50, last, direction: emaDirection, crossover: cross, aligned: emaDirection !== 'mixed' },
+      ['EMA is contextual trend evidence; a crossover alone is not an entry trigger.']),
+    result('Confirmed range breakout', 'breakout-confirmation', priorRange.length,
+      { direction: breakout, priorHigh, priorLow, confirmationCloses: breakout === 'none' ? 0 : 2, buffer, atr },
+      ['Requires two consecutive observed prices beyond the prior range plus a volatility-scaled buffer.']),
+    result('Swing structure / reversal patterns', 'chart-pattern', pivots.length,
+      { pattern, direction: patternDirection, confirmed: patternConfirmed,
+        swingHighs: highs.map(p => p.value), swingLows: lows.map(p => p.value), tolerance },
+      ['A detected formation is only a watch condition until a directional breakout confirms it.'])
+  ];
+}
+
 function priceStrategies(prices, config) {
   const deltas = prices.slice(1).map((p, i) => p - prices[i]).filter(Number.isFinite);
   const fast = deltas.slice(-12), slow = deltas.slice(-48);
@@ -126,7 +188,8 @@ function priceStrategies(prices, config) {
       { volatility: vol, fastVolatility: stdev(fast), rangeHigh: high, rangeLow: low, rangePosition },
       ['Breakout classification requires instrument-specific validation.']),
     result('Change-point / regime stability', 'regime-change', deltas.length,
-      { fastVolatility: stdev(fast), slowVolatility: vol, volatilityRatio: vol ? stdev(fast) / vol : null, momentumShift: fastMean - slowMean })
+      { fastVolatility: stdev(fast), slowVolatility: vol, volatilityRatio: vol ? stdev(fast) / vol : null, momentumShift: fastMean - slowMean }),
+    ...marketStructureStrategies(prices)
   ];
 }
 
@@ -204,13 +267,22 @@ function rankOpportunity(strategies, config) {
   const momentum = strategies.find(s => s.family === 'momentum')?.metrics;
   const reversion = strategies.find(s => s.family === 'mean-reversion')?.metrics;
   const regime = strategies.find(s => s.family === 'volatility-regime')?.metrics;
+  const emaTrend = strategies.find(s => s.family === 'ema-trend')?.metrics;
+  const breakout = strategies.find(s => s.family === 'breakout-confirmation')?.metrics;
+  const pattern = strategies.find(s => s.family === 'chart-pattern')?.metrics;
   if (!momentum) return null;
   const direction = momentum.direction;
   const directionalAgreement = direction === 'up' ? momentum.upRate : direction === 'down' ? momentum.downRate : 0.5;
   const momentumStrength = Math.abs(momentum.momentum || 0) / Math.max(momentum.volatility || regime?.volatility || 0, Number.EPSILON);
   const rangeExtreme = Math.max(reversion?.rangePosition || 0.5, 1 - (reversion?.rangePosition || 0.5));
+  const emaAligned = emaTrend?.direction === direction && direction !== 'flat';
+  const emaConflict = emaTrend?.direction !== 'mixed' && direction !== 'flat' && emaTrend?.direction !== direction;
+  const breakoutAligned = breakout?.direction === direction && direction !== 'flat';
+  const breakoutConflict = breakout?.direction !== 'none' && direction !== 'flat' && breakout?.direction !== direction;
+  const patternConfirmed = Boolean(pattern?.confirmed && pattern?.direction === direction);
   const score = clamp(45 + Math.min(22, momentumStrength * 8) + Math.max(0, directionalAgreement - 0.5) * 70
-    + Math.max(0, rangeExtreme - 0.8) * 30, 0, 94);
+    + Math.max(0, rangeExtreme - 0.8) * 30 + (emaAligned ? 5 : 0) + (breakoutAligned ? 7 : 0)
+    + (patternConfirmed ? 4 : 0) - (emaConflict ? 10 : 0) - (breakoutConflict ? 18 : 0), 0, 94);
   let inferredOption;
   if (config.option && config.option !== 'Both') inferredOption = config.option;
   else if (config.tradeType === 'Ups & Downs') {
@@ -230,8 +302,12 @@ function rankOpportunity(strategies, config) {
   }
   return { option: inferredOption, direction, score: Math.round(score),
     supportingFamilies: strategies.map(s => s.family),
-    evidence: { directionalAgreement, momentumStrength, volatility: regime?.volatility ?? null, rangePosition: reversion?.rangePosition ?? null },
-    note: 'Relative multi-family setup score; not a calibrated probability.' };
+    evidence: { directionalAgreement, momentumStrength, volatility: regime?.volatility ?? null,
+      rangePosition: reversion?.rangePosition ?? null, emaDirection: emaTrend?.direction ?? 'unavailable',
+      emaAligned, emaConflict, breakoutDirection: breakout?.direction ?? 'unavailable',
+      breakoutAligned, breakoutConflict, pattern: pattern?.pattern ?? 'none',
+      patternConfirmed },
+    note: 'Relative multi-family setup score; EMA and confirmed structure are supporting evidence, not a calibrated probability.' };
 }
 
 export async function evaluateStrategyEnsemble(prices, config = {}) {
@@ -243,7 +319,9 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
     conviction: null, decision: 'COLLECTING'
   };
   const jobs = config.tradeType === 'Digits'
-    ? [() => digitStrategies(clean, config)]
+    // Price structure is retained as context for digit contracts only. It does
+    // not vote on Over/Under, Matches/Differs or Even/Odd outcomes.
+    ? [() => digitStrategies(clean, config), () => marketStructureStrategies(clean)]
     : [() => contractSpecificStrategies(clean, config)];
   const strategyGroups = await Promise.all(jobs.map(run => Promise.resolve().then(run)));
   const strategies = strategyGroups.flat();
