@@ -410,9 +410,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
     if (!connectedMode) {
       if (!SYMBOL_MAP[selectedMarket]) { setValidationError('Select a supported Deriv market.'); return }
       if (!isValidTimeframe(tradeType, timeframeUnit, durationValue, subTradeType)) { setValidationError('Invalid duration or timeframe unit for the selected contract type. Correct the timeframe before running.'); return }
-      if (!OPTIONS[subTradeType]?.includes(option)) { setValidationError('Select a valid contract option.'); return }
-      if (option === 'Both') { setValidationError('Select one explicit contract option; Both cannot be sent to Deriv.'); return }
-      if (tradeType === 'Digits' && (!/^\\d$/.test(String(predictedDigit)))) { setValidationError('Predicted digit must be a whole number from 0 to 9.'); return }
+      if (OPTIONS[subTradeType] && !OPTIONS[subTradeType].includes(option)) { setValidationError('Select a valid contract option.'); return }
+      if (tradeType === 'Digits' && (!/^\d$/.test(String(predictedDigit)))) { setValidationError('Predicted digit must be a whole number from 0 to 9.'); return }
       if (!Number.isFinite(confidence) || confidence < 50 || confidence > 95) { setValidationError('Minimum setup score must be between 50 and 95.'); return }
     }
     isRunningRef.current = true
