@@ -4,6 +4,7 @@ import { buildProposal, isFreshSignal, boundedNextStake, VOLATILITY_MARKETS } fr
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
+import { selectAccumulatorPlan } from '../services/accumulatorIntelligence'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe, isValidTimeframe } from '../services/timeframeRules'
 
@@ -364,7 +365,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         } else {
           const symbol = SYMBOL_MAP[selectedMarket]
           const tradeStake = roundStake(currentStakeRef.current)
-          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(['Touch & No Touch'].includes(tradeType)||subTradeType==='Higher/Lower')?(down?'-':'+')+distance.toFixed(4):tradeType==='Turbos'?(independentOption==='Up'?'-':'+')+Math.max(0.01,distance).toFixed(2):''; const timing = normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,...timing,timeframeMode:activeTimeframeUnit==='Auto'?'Auto':'Selected',createdAt:Date.now(),expiryEpoch:Date.now()/1000+Number(timing.duration)*({Ticks:1,Seconds:1,Minutes:60,Hours:3600}[timing.timeframeUnit]||1)}
+          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(['Touch & No Touch'].includes(tradeType)||subTradeType==='Higher/Lower')?(down?'-':'+')+distance.toFixed(4):tradeType==='Turbos'?(independentOption==='Up'?'-':'+')+Math.max(0.01,distance).toFixed(2):''; const timing = tradeType === 'Accumulators' ? selectAccumulatorPlan(tickHistoryRef.current, tradeStake) : normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType); if (tradeType === 'Accumulators' && !timing) throw new Error('Accumulator analysis needs at least 30 recent ticks before selecting a safe duration.'); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,...timing,timeframeMode:tradeType==='Accumulators'?'Auto':activeTimeframeUnit==='Auto'?'Auto':'Selected',createdAt:Date.now(),expiryEpoch:Date.now()/1000+Number(timing.duration)*({Ticks:1,Seconds:1,Minutes:60,Hours:3600}[timing.timeframeUnit]||1)}
           executionSignal = signal
           proposalReq = buildProposal(signal, tradeStake, currency)
         }
