@@ -164,7 +164,10 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
             }
             if (msg.msg_type === 'tick' && Number.isFinite(Number(msg.tick?.quote))) tickHistoryRef.current = [...tickHistoryRef.current, Number(msg.tick.quote)].slice(-500)
             if (msg.msg_type === 'balance' && onBalanceUpdate) onBalanceUpdate(parseFloat(msg.balance.balance))
-            if (msg.error) addLog(`Deriv feed error: ${msg.error.message || 'Unknown API error'}`)
+            if (msg.error) {
+              const apiMessage = String(msg.error.message || 'Unknown API error')
+              if (!/insufficient balance/i.test(`${apiMessage} ${msg.error.code || ''}`)) addLog(`Deriv feed error: ${apiMessage}`)
+            }
           } catch (e) { addLog('Could not process a Deriv feed message.') }
         }
         socket.onerror = () => { if (!disposed) addLog('❌ Deriv WebSocket error; reconnecting.') }
@@ -438,7 +441,14 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         await new Promise(r => setTimeout(r, cooldownMs))
       } catch (error) {
         if (!isRunningRef.current) break
-        addLog(`❌ Error: ${error.message}`)
+        const errorText = String(error?.message || error || 'Unknown error')
+        if (/insufficient balance/i.test(errorText) || /InsufficientBalance/i.test(errorText)) {
+          isRunningRef.current = false
+          setIsRunning(false)
+          addLog('🛑 Insufficient account balance. Denny Bots has stopped new entries. Add funds or reduce the stake, then restart manually.')
+          break
+        }
+        addLog(`❌ Error: ${errorText}`)
         await new Promise(r => setTimeout(r, 3000))
       }
     }
