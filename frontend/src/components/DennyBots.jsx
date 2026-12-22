@@ -139,7 +139,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
     }
     const connectWS = async () => {
       try {
-        addLog('Connecting Denny Bots to Deriv...')
         const response = await fetch(`https://api.derivws.com/trading/v1/options/accounts/${accountId}/otp`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } })
         if (!response.ok) throw new Error(`Deriv authorization failed (${response.status})`)
         const data = await response.json()
@@ -151,7 +150,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         socket.onopen = () => {
           if (disposed) return
           retryDelay = 1000
-          addLog('✅ Connected to Deriv API; restoring Denny Bots feed.')
           socket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
           subscribeMarket(socket)
         }
@@ -170,17 +168,15 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
             }
           } catch (e) { addLog('Could not process a Deriv feed message.') }
         }
-        socket.onerror = () => { if (!disposed) addLog('❌ Deriv WebSocket error; reconnecting.') }
+        socket.onerror = () => { /* Connection recovery is intentionally silent in the execution log. */ }
         socket.onclose = () => {
           if (disposed) return
-          addLog('🔌 Deriv disconnected; automatic reconnection scheduled.')
           if (!retryTimer) {
             retryTimer = setTimeout(() => { retryTimer = null; retryDelay = Math.min(30000, retryDelay * 2); connectWS() }, retryDelay)
           }
         }
       } catch (err) {
         if (disposed) return
-        addLog(`Deriv connection failed: ${err.message}. Retrying.`)
         if (isRunningRef.current && !retryTimer) {
           retryTimer = setTimeout(() => { retryTimer = null; retryDelay = Math.min(30000, retryDelay * 2); connectWS() }, retryDelay)
         }
