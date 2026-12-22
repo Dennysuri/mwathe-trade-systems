@@ -23,8 +23,8 @@ test('proposal builder routes every supported subtype and option to its Deriv co
     [{tradeType:'Accumulators',subTradeType:'',option:'Up'}, 'ACCU'],
     [{tradeType:'Vanillas',subTradeType:'Call/Put',option:'Call',expiryEpoch:Math.floor(Date.now()/1000)+3600}, 'VANILLALONGCALL'],
     [{tradeType:'Vanillas',subTradeType:'Call/Put',option:'Put',expiryEpoch:Math.floor(Date.now()/1000)+3600}, 'VANILLALONGPUT'],
-    [{tradeType:'Turbos',subTradeType:'Turbos',option:'Up'}, 'TURBOSLONG'],
-    [{tradeType:'Turbos',subTradeType:'Turbos',option:'Down'}, 'TURBOSSHORT']
+    [{tradeType:'Turbos',subTradeType:'Turbos',option:'Up',barrier:'-0.1'}, 'TURBOSLONG'],
+    [{tradeType:'Turbos',subTradeType:'Turbos',option:'Down',barrier:'+0.1'}, 'TURBOSSHORT']
   ];
   for (const [signal, contractType] of cases) {
     const proposal = buildProposal({...base,...signal}, 1, 'USD');

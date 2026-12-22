@@ -1,4 +1,5 @@
 import { evaluateStrategyEnsemble } from './strategyIntelligence.js';
+import { selectAccumulatorPlan } from './accumulatorIntelligence.js';
 
 const DEFAULT_MAX_AGE_MS = 5000;
 
@@ -50,9 +51,13 @@ export async function rankLiveMarketOpportunities(markets, config = {}, {
       score: candidate.score, qualified: Boolean(report.candidate), reportReady: Boolean(report.ready)
     });
 
+    const accumulatorPlan = config.tradeType === 'Accumulators' ? selectAccumulatorPlan(prices, config.stake || 1) : null;
+    if (config.tradeType === 'Accumulators' && !accumulatorPlan) {
+      reportStatus('INSUFFICIENT_ACCUMULATOR_CONTEXT'); return null;
+    }
     const entryPoint = prices.at(-1);
-    const duration = Number(config.duration);
-    const timeframeUnit = config.timeframeUnit || 'Ticks';
+    const duration = Number(accumulatorPlan?.duration ?? config.duration);
+    const timeframeUnit = accumulatorPlan?.timeframeUnit || config.timeframeUnit || 'Ticks';
     const durationSeconds = timeframeUnit === 'Hours' ? duration * 3600
       : timeframeUnit === 'Days' ? duration * 86400
         : timeframeUnit === 'Minutes' ? duration * 60 : duration;
@@ -82,6 +87,7 @@ export async function rankLiveMarketOpportunities(markets, config = {}, {
       entryDigit: config.tradeType === 'Digits' ? Number(String(entryPoint).split('.').at(-1).slice(-1)) : undefined,
       duration,
       timeframeUnit,
+      ...(accumulatorPlan ? { growthRate: accumulatorPlan.growthRate, takeProfit: accumulatorPlan.takeProfit, accumulatorPlan } : {}),
       contractTimeframe: `${duration} ${timeframeUnit}`,
       createdAt,
       expiryEpoch: Math.floor(createdAt / 1000) + Math.max(1, durationSeconds),

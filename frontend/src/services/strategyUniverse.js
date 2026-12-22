@@ -16,7 +16,7 @@ const STRATEGY_DEFINITIONS = [
   ...[2, 30, 59].map(duration => ({ tradeType: 'Touch & No Touch', subTradeType: 'Touch/No Touch', timeframeUnit: 'Minutes', duration })),
   ...[1, 12, 23].map(duration => ({ tradeType: 'Touch & No Touch', subTradeType: 'Touch/No Touch', timeframeUnit: 'Hours', duration })),
   { tradeType: 'Multipliers', subTradeType: 'Multipliers', timeframeUnit: 'Auto', duration: 1 },
-  ...[1, 10, 40, 85].map(duration => ({ tradeType: 'Accumulators', subTradeType: '', timeframeUnit: 'Ticks', duration })),
+  { tradeType: 'Accumulators', subTradeType: '', timeframeUnit: 'Ticks', duration: 10 },
   ...[1, 15, 30, 59].map(duration => ({ tradeType: 'Vanillas', subTradeType: 'Call/Put', timeframeUnit: 'Minutes', duration })),
   ...[1, 12, 23].map(duration => ({ tradeType: 'Vanillas', subTradeType: 'Call/Put', timeframeUnit: 'Hours', duration })),
   ...[5, 7, 10].map(duration => ({ tradeType: 'Turbos', subTradeType: 'Turbos', timeframeUnit: 'Ticks', duration })),
@@ -148,9 +148,9 @@ export function findSelectedStrategyOpportunity(ranked, selectedConfig = {}) {
   return (ranked || []).find(item =>
     item.profile?.tradeType === selectedConfig.tradeType
     && item.profile?.subTradeType === (selectedConfig.subTradeType || '')
-    && (!selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
+    && (selectedConfig.tradeType === 'Accumulators' || !selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
       || item.profile?.timeframeUnit === selectedConfig.timeframeUnit)
-    && (!selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
+    && (selectedConfig.tradeType === 'Accumulators' || !selectedConfig.timeframeUnit || selectedConfig.timeframeUnit === 'Auto'
       || item.profile?.duration === Number(selectedConfig.duration))
   ) || null;
 }

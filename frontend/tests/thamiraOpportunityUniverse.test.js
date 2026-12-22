@@ -9,7 +9,8 @@ test('Thamira searches multiple durations for each supported strategy family', (
   assert.deepEqual(digitDurations, [1,2,3,4,5,6,7,8,9,10]);
   assert.ok(definitions.some(x => x.tradeType === 'Ups & Downs' && x.timeframeUnit === 'Minutes' && x.duration === 15));
   assert.ok(definitions.some(x => x.tradeType === 'Vanillas' && x.timeframeUnit === 'Hours' && x.duration === 23));
-  assert.ok(definitions.some(x => x.tradeType === 'Accumulators' && x.duration === 85));
+  const accumulatorProfiles = definitions.filter(x => x.tradeType === 'Accumulators');
+  assert.deepEqual(accumulatorProfiles.map(x => x.duration), [10]);
 });
 
 test('user-selected duration is included without collapsing the duration search ladder', () => {
