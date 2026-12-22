@@ -171,7 +171,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         socket.onclose = () => {
           if (disposed) return
           addLog('🔌 Deriv disconnected; automatic reconnection scheduled.')
-          if (isRunningRef.current && !retryTimer) {
+          if (!retryTimer) {
             retryTimer = setTimeout(() => { retryTimer = null; retryDelay = Math.min(30000, retryDelay * 2); connectWS() }, retryDelay)
           }
         }
@@ -470,7 +470,9 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(parseFloat(stake)); setConfidenceScore(0); shouldAutoScrollRef.current=true
     addLog('🚀 DENNY BOT STARTED')
     addLog(`Market: ${selectedMarket} | Stake: $${stake} | Martingale: ${martingaleFactor}x`)
-    addLog(`Target: $${targetProfit} | Stop: $${stopLoss} | Min Conf: ${minConfidence}%`)
+    addLog(`Target: ${targetProfit} | Stop: ${stopLoss} | Min Conf: ${minConfidence}%`)
+    if (connectedMode) addLog(`Connected mode active: waiting for fresh Analysis Tool signals. Analysis Tool running: ${analysisRunning ? 'yes' : 'no'}. Available signals: ${signalsRef.current.filter(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id)).length}.`)
+    else addLog(`Standalone mode active: analyzing only ${selectedMarket}.`)
     runTradeCycle()
   }
 
