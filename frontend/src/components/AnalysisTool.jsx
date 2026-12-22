@@ -8,7 +8,8 @@ import { createMarketWindow, seedMarketWindow, appendLiveTick, isLiveReady } fro
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
-  const value = (entries || []).join('\n');
+  const value = (entries || []).join('
+');
   try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(value); return true; } } catch {}
   try {
     const textarea = document.createElement('textarea'); textarea.value = value;
@@ -20,7 +21,9 @@ const copyLogFeed = async (entries) => {
   } catch { return false; }
 };
 
-const HIGH_QUALITY_SIGNAL_SCORE = 75; // Relative setup-strength threshold, not a win probability.\n\nconst SUB_TRADE_TYPES = {
+const HIGH_QUALITY_SIGNAL_SCORE = 75; // Relative setup-strength threshold, not a win probability.
+
+const SUB_TRADE_TYPES = {
   Accumulators: [], Vanillas: ['Call/Put'], Turbos: ['Turbos'], Multipliers: ['Multipliers'],
   'Ups & Downs': ['Rise/Fall', 'Higher/Lower'], 'Touch & No Touch': ['Touch/No Touch'],
   Digits: ['Over/Under', 'Matches/Differs', 'Even/Odd']
@@ -206,7 +209,10 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
           const marketCount=new Set(ranked.map(item=>item.symbol)).size
           setFinalSignal({researchOnly:true,market:best.marketName,tradeType:best.profile.tradeType,subTradeType:best.profile.subTradeType,option:best.signal.option,entryPoint:best.signal.entryPoint,contractDuration:best.signal.contractTimeframe,sampleSize:best.report.sampleSize,marketCount,score:best.score,detail:`Best research candidate across ${best.profile.tradeType} / ${best.profile.subTradeType || 'default'} and all supported profiles. Relative setup score only; not a calibrated win probability. Live execution remains restricted to the selected parameters and existing safety gates.`})
         }
-        if(activeRef.current&&!scanSignalPublishedRef.current&&selectedBest?.report?.candidate&&selectedBest.score>=HIGH_QUALITY_SIGNAL_SCORE){\n          publishCandidate(selectedBest,config)\n          scanSignalPublishedRef.current=true\n        }
+        if(activeRef.current&&!scanSignalPublishedRef.current&&selectedBest?.report?.candidate&&selectedBest.score>=HIGH_QUALITY_SIGNAL_SCORE){
+          publishCandidate(selectedBest,config)
+          scanSignalPublishedRef.current=true
+        }
         if(activeRef.current){
           const elapsed=now-cycleStartedAtRef.current,cycleMs=config.analysisDuration*1000
           setProgress(Math.min(99,elapsed/cycleMs*100))
