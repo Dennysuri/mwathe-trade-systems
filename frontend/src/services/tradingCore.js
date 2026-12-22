@@ -55,7 +55,9 @@ export function buildProposal(signal, stake, currency='USD') {
   } else if (signal.tradeType==='Vanillas') {
     const expiry=Number(signal.expiryEpoch);
     if (!Number.isFinite(expiry) || expiry<=Math.floor(Date.now()/1000)) throw new Error('Vanilla signal has no valid future expiry.');
-    request.date_expiry=expiry;
+    // Deriv requires date_expiry as a whole Unix timestamp in seconds.
+    // Standalone signals can contain fractional seconds because they are built from Date.now().
+    request.date_expiry=Math.ceil(expiry);
   } else {
     const unitMap={Ticks:'t',Seconds:'s',Minutes:'m',Hours:'h',Days:'d'};
     const unit=unitMap[signal.timeframeUnit];
