@@ -47,7 +47,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const [isRunning, setIsRunning] = useState(false)
   const [hasUnsettledContract, setHasUnsettledContract] = useState(false)
   const [validationError, setValidationError] = useState('')
-  const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:automated-bot-logs:v1') || 'null') || ['System initialized.'] } catch { return ['System initialized.'] } })
+  // Execution log is intentionally session-only. Research and feed monitoring continue silently in the background.
   const [currentPL, setCurrentPL] = useState(0.00)
   const [accountBalance, setAccountBalance] = useState(null)
   const [totalTrades, setTotalTrades] = useState(0)
@@ -86,8 +86,12 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
 
   const activeRule = getTimeframeRule(tradeType, subTradeType)
   const activeTimeframeUnit = activeRule.units.includes(timeframeUnit) ? timeframeUnit : activeRule.defaultUnit
-  const addLog = (msg) => setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-250))
-  useEffect(() => { try { localStorage.setItem('mwathe:automated-bot-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
+  const [logs, setLogs] = useState([])
+  const addLog = (msg, force = false) => {
+    // Never surface background research/feed churn while the bot is idle.
+    if (!force && !isRunningRef.current) return
+    setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-250))
+  }
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
@@ -624,7 +628,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     addLog(`Bot started — monitoring 13 markets. Selected: ${tradeType}${subTradeType ? ` / ${subTradeType}` : ''}. ${accountType === 'demo' ? 'Demo trades will validate this exact profile.' : 'Real entries require validated demo evidence for this contract setup.'}`); runTradeCycle()
   }
 
-  const stopBot = () => { isRunningRef.current = false; setIsRunning(false); addLog('New entries stopped; live research continues.') }
+  const stopBot = () => { isRunningRef.current = false; setIsRunning(false); addLog('New entries stopped; live research continues silently in the background.', true) }
   const resetBot = () => {
     if (isRunningRef.current || activeContractMonitorRef.current || hasUnsettledContract) return
     sessionPLRef.current = 0
@@ -637,7 +641,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     recoveryLedgerRef.current = createRecoveryLedger(base)
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(base)
     setLogs([])
-    try { localStorage.removeItem('mwathe:automated-bot-logs:v1') } catch {}
     shouldAutoScrollRef.current = true
     setValidationError('')
   }
