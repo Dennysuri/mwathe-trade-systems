@@ -129,35 +129,79 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
 
   useEffect(() => {
     if (!token || !accountId) return
+    let disposed = false
+    let retryTimer = null
+    let retryDelay = 1000
+    let socket = null
+    const subscribeMarket = (activeSocket) => {
+      if (connectedMode) return
+      activeSocket.send(JSON.stringify({ ticks_history: SYMBOL_MAP[selectedMarket], count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqIdRef.current++ }))
+    }
     const connectWS = async () => {
       try {
+        addLog('Connecting Denny Bots to Deriv...')
         const response = await fetch(`https://api.derivws.com/trading/v1/options/accounts/${accountId}/otp`, { method: 'POST', headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' } })
+        if (!response.ok) throw new Error(`Deriv authorization failed (${response.status})`)
         const data = await response.json()
         const wsUrl = data.data?.url
-        if (!wsUrl) throw new Error('No WebSocket URL')
-        if (wsRef.current) wsRef.current.close()
-        const ws = new WebSocket(wsUrl)
-        wsRef.current = ws
-        ws.onopen = () => { 
-          addLog('✅ Connected to Deriv API')
-          ws.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
-          ws.send(JSON.stringify({ ticks_history: SYMBOL_MAP[selectedMarket], count: 200, end: 'latest', style: 'ticks', subscribe: 1, req_id: reqIdRef.current++ }))
+        if (!wsUrl) throw new Error('Deriv did not return a WebSocket URL')
+        if (disposed) return
+        socket = new WebSocket(wsUrl)
+        wsRef.current = socket
+        socket.onopen = () => {
+          if (disposed) return
+          retryDelay = 1000
+          addLog('✅ Connected to Deriv API; restoring Denny Bots feed.')
+          socket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: reqIdRef.current++ }))
+          subscribeMarket(socket)
         }
-        ws.onmessage = (event) => {
+        socket.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data)
-            if (msg.msg_type === 'history' && msg.history?.prices) { tickHistoryRef.current = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500); if (msg.subscription?.id) tickSubscriptionRef.current = msg.subscription.id }
-            if (msg.msg_type === 'tick') tickHistoryRef.current = [...tickHistoryRef.current, Number(msg.tick.quote)].slice(-500)
+            if (msg.msg_type === 'history' && msg.history?.prices) {
+              tickHistoryRef.current = msg.history.prices.map(Number).filter(Number.isFinite).slice(-500)
+              if (msg.subscription?.id) tickSubscriptionRef.current = msg.subscription.id
+            }
+            if (msg.msg_type === 'tick' && Number.isFinite(Number(msg.tick?.quote))) tickHistoryRef.current = [...tickHistoryRef.current, Number(msg.tick.quote)].slice(-500)
             if (msg.msg_type === 'balance' && onBalanceUpdate) onBalanceUpdate(parseFloat(msg.balance.balance))
-          } catch (e) {}
+            if (msg.error) addLog(`Deriv feed error: ${msg.error.message || 'Unknown API error'}`)
+          } catch (e) { addLog('Could not process a Deriv feed message.') }
         }
-        ws.onerror = () => addLog('❌ WS Error')
-        ws.onclose = () => addLog('🔌 Disconnected')
-      } catch (err) { addLog(` Connection failed`) }
+        socket.onerror = () => { if (!disposed) addLog('❌ Deriv WebSocket error; reconnecting.') }
+        socket.onclose = () => {
+          if (disposed) return
+          addLog('🔌 Deriv disconnected; automatic reconnection scheduled.')
+          if (isRunningRef.current && !retryTimer) {
+            retryTimer = setTimeout(() => { retryTimer = null; retryDelay = Math.min(30000, retryDelay * 2); connectWS() }, retryDelay)
+          }
+        }
+      } catch (err) {
+        if (disposed) return
+        addLog(`Deriv connection failed: ${err.message}. Retrying.`)
+        if (isRunningRef.current && !retryTimer) {
+          retryTimer = setTimeout(() => { retryTimer = null; retryDelay = Math.min(30000, retryDelay * 2); connectWS() }, retryDelay)
+        }
+      }
     }
     connectWS()
-    return () => { if (wsRef.current) wsRef.current.close() }
+    return () => {
+      disposed = true
+      if (retryTimer) clearTimeout(retryTimer)
+      if (socket && socket.readyState < WebSocket.CLOSING) socket.close()
+    }
   }, [token, accountId])
+
+  useEffect(() => {
+    if (!connectedMode) return
+    signalsRef.current = signals
+    const fresh = signals.filter(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id))
+    if (analysisRunning) {
+      addLog(`Analysis Tool link active: ${fresh.length} fresh, unused signal(s) available.`)
+    } else {
+      addLog('Analysis Tool is not running; connected Denny Bots is waiting for it to resume.')
+    }
+  }, [signals.length, connectedMode, analysisRunning])
+
 
   const wsRequest = (request) => {
     return new Promise((resolve, reject) => {
