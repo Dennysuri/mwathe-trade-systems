@@ -33,6 +33,17 @@ export function buildProposal(signal, stake, currency='USD') {
   const intent=getContractIntent(signal);
   if (!intent || !signal.symbol || !Number.isFinite(Number(stake)) || Number(stake)<=0) throw new Error('Signal is incomplete or its contract mapping is unsupported.');
   const request={proposal:1,amount:Number(stake),basis:'stake',currency,underlying_symbol:signal.symbol,...intent};
+  // Deriv Touch/No Touch barrier offsets accept at most two decimal places.
+  // Normalize here so standalone and Analysis Tool connected signals use the same valid format.
+  if (intent.contract_type === 'ONETOUCH' || intent.contract_type === 'NOTOUCH') {
+    const rawBarrier = String(intent.barrier ?? '').trim();
+    const numericOffset = Number(rawBarrier);
+    if (!rawBarrier || !Number.isFinite(numericOffset) || numericOffset === 0) {
+      throw new Error('Touch/No Touch requires a non-zero numeric barrier offset. No trade was sent.');
+    }
+    const sign = rawBarrier.startsWith('-') ? '-' : '+';
+    request.barrier = sign + Math.max(0.01, Math.abs(numericOffset)).toFixed(2);
+  }
   if (intent.barrier==='') throw new Error('This contract requires an explicit barrier; no trade was sent.');
   if (signal.tradeType==='Accumulators') {
     request.duration=Number(signal.duration || 10); request.duration_unit='t';
