@@ -201,17 +201,36 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
           liveTicks:windowsRef.current[symbol]?.liveTicks||0
         })),config,{now,maxAgeMs:5000,minLiveTicks:1})
         const best=ranked[0]
-        const selectedBest=findSelectedStrategyOpportunity(ranked,config)
         if(best){
           const marketCount=new Set(ranked.map(item=>item.symbol)).size
           setFinalSignal({researchOnly:true,market:best.marketName,tradeType:best.profile.tradeType,subTradeType:best.profile.subTradeType,option:best.signal.option,entryPoint:best.signal.entryPoint,contractDuration:best.signal.contractTimeframe,sampleSize:best.report.sampleSize,marketCount,score:best.score,detail:`Best research candidate across ${best.profile.tradeType} / ${best.profile.subTradeType || 'default'} and all supported profiles. Relative setup score only; not a calibrated win probability. Live execution remains restricted to the selected parameters and existing safety gates.`})
         }
-        if(activeRef.current&&selectedBest)publishCandidate(selectedBest,config)
         if(activeRef.current){
-          const elapsed=now-cycleStartedAtRef.current,cycleMs=config.analysisDuration*1000
-          setProgress(Math.min(99,elapsed/cycleMs*100))
-          if(elapsed>=cycleMs){cycleStartedAtRef.current=now;setProgress(0)}
-
+          const elapsed=Date.now()-cycleStartedAtRef.current,cycleMs=config.analysisDuration*1000
+          if(elapsed>=cycleMs){
+            // A cycle is the complete 0–100% interval. Only fully qualified
+            // candidates matching the user's selected contract may be published.
+            // Re-check the live feed immediately before publication so a strong
+            // but stale opportunity cannot be handed to connected Denny Bots.
+            setProgress(100)
+            const qualified=ranked.filter(item=>item.qualified===true && item.report?.candidate)
+            const selectedBest=findSelectedStrategyOpportunity(qualified,config)
+            if(selectedBest){
+              const market=windowsRef.current[selectedBest.symbol]
+              const feedAge=Date.now()-Number(market?.lastLiveAt||0)
+              if(feedAge>=0&&feedAge<=1500&&isLiveReady(market,{now:Date.now(),maxAgeMs:1500,minLiveTicks:1})){
+                publishCandidate(selectedBest,config)
+              }else{
+                addLog('Scan complete: best qualified setup became stale before publication; no signal sent.')
+              }
+            }else{
+              addLog('Scan complete: no fully qualified opportunity matched the selected contract; no signal sent.')
+            }
+            cycleStartedAtRef.current=Date.now()
+            setProgress(0)
+          }else{
+            setProgress(Math.min(99,elapsed/cycleMs*100))
+          }
         }else if(!ranked.length&&now%15000<1000)addLog('Background research active: waiting for fresh live ticks across the market set.')
       }catch(error){addLog(`Strategy research error: ${error.message}`)}
       finally{scanInFlightRef.current=false}
