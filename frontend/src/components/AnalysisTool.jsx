@@ -66,6 +66,9 @@ const analyseSeries=(prices,config)=>{
     if(config.tradeType==='Touch & No Touch'){
       const atr=mean(deltas.map(Math.abs));barrier=(direction==='up'?'+':'-')+Math.max(atr*3,Math.abs(prices.at(-1))*0.0001).toFixed(4)
     }
+    if(config.tradeType==='Turbos'){
+      const atr=mean(deltas.map(Math.abs));barrier=(direction==='up'?'-':'+')+Math.max(0.01,atr*2,Math.abs(prices.at(-1))*0.0001).toFixed(2)
+    }
     detail='Directional tick imbalance and drift; heuristic setup score, not a probability.'
   }
   if(config.tradeType==='Digits' && config.subTradeType==='Over/Under')option=option==='Both'?(freq.slice(0,5).reduce((a,b)=>a+b,0)>freq.slice(5).reduce((a,b)=>a+b,0)?'Over':'Under'):option
