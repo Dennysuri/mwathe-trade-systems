@@ -209,15 +209,14 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
           const marketCount=new Set(ranked.map(item=>item.symbol)).size
           setFinalSignal({researchOnly:true,market:best.marketName,tradeType:best.profile.tradeType,subTradeType:best.profile.subTradeType,option:best.signal.option,entryPoint:best.signal.entryPoint,contractDuration:best.signal.contractTimeframe,sampleSize:best.report.sampleSize,marketCount,score:best.score,detail:`Best research candidate across ${best.profile.tradeType} / ${best.profile.subTradeType || 'default'} and all supported profiles. Relative setup score only; not a calibrated win probability. Live execution remains restricted to the selected parameters and existing safety gates.`})
         }
-        if(activeRef.current&&!scanSignalPublishedRef.current&&selectedBest?.report?.candidate&&selectedBest.score>=HIGH_QUALITY_SIGNAL_SCORE){
-          publishCandidate(selectedBest,config)
-          scanSignalPublishedRef.current=true
-        }
         if(activeRef.current){
           const elapsed=now-cycleStartedAtRef.current,cycleMs=config.analysisDuration*1000
-          setProgress(Math.min(99,elapsed/cycleMs*100))
-          if(elapsed>=cycleMs){cycleStartedAtRef.current=now;scanSignalPublishedRef.current=false;setProgress(0)}
-
+          if(elapsed>=cycleMs){cycleStartedAtRef.current=now;scanSignalPublishedRef.current=false}
+          if(!scanSignalPublishedRef.current&&selectedBest?.report?.candidate&&selectedBest.score>=HIGH_QUALITY_SIGNAL_SCORE){
+            publishCandidate(selectedBest,config)
+            scanSignalPublishedRef.current=true
+          }
+          setProgress(Math.min(99,(now-cycleStartedAtRef.current)/cycleMs*100))
         }else if(!ranked.length&&now%15000<1000)addLog('Background research active: waiting for fresh live ticks across the market set.')
       }catch(error){addLog(`Strategy research error: ${error.message}`)}
       finally{scanInFlightRef.current=false}
