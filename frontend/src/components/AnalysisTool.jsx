@@ -204,7 +204,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
           liveTicks:windowsRef.current[symbol]?.liveTicks||0
         })),config,{now,maxAgeMs:5000,minLiveTicks:1})
         const best=ranked[0]
-        const selectedBest=findSelectedStrategyOpportunity(ranked,config)
+        const selectedBest=findSelectedStrategyOpportunity(ranked.filter(item=>item.report?.candidate&&item.score>=HIGH_QUALITY_SIGNAL_SCORE),config)
         if(best){
           const marketCount=new Set(ranked.map(item=>item.symbol)).size
           setFinalSignal({researchOnly:true,market:best.marketName,tradeType:best.profile.tradeType,subTradeType:best.profile.subTradeType,option:best.signal.option,entryPoint:best.signal.entryPoint,contractDuration:best.signal.contractTimeframe,sampleSize:best.report.sampleSize,marketCount,score:best.score,detail:`Best research candidate across ${best.profile.tradeType} / ${best.profile.subTradeType || 'default'} and all supported profiles. Relative setup score only; not a calibrated win probability. Live execution remains restricted to the selected parameters and existing safety gates.`})
