@@ -65,7 +65,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const totalTradesRef = useRef(0); const winsRef = useRef(0); const lossesRef = useRef(0)
   const recoveryLedgerRef = useRef(createRecoveryLedger(1))
   const historyLoadedRef = useRef(false)
-  const hasLoggedScanningRef = useRef(false); const reconnectAttemptsRef = useRef(0)
+  const hasLoggedScanningRef = useRef(false); const reconnectAttemptsRef = useRef(0); const lastSocketActivityRef = useRef(0)
   const pingIntervalRef = useRef(null)
   const consecutiveLossesRef = useRef(0)
   const lastResearchNoticeRef = useRef('')
@@ -130,14 +130,21 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           // contract must still update P/L and recovery even if the feed drops.
           activeContractMonitorRef.current?.attach?.(ws)
           if (pingIntervalRef.current) clearInterval(pingIntervalRef.current)
+          lastSocketActivityRef.current = Date.now()
+          if (pingIntervalRef.current) clearInterval(pingIntervalRef.current)
           pingIntervalRef.current = setInterval(() => {
-            if (wsRef.current === ws && ws.readyState === WebSocket.OPEN) {
-              ws.send(JSON.stringify({ ping: 1, req_id: reqIdRef.current++ }))
+            if (wsRef.current !== ws || ws.readyState !== WebSocket.OPEN) return
+            try { ws.send(JSON.stringify({ ping: 1, req_id: reqIdRef.current++ })) }
+            catch { ws.close(4000, 'heartbeat send failed'); return }
+            if (Date.now() - lastSocketActivityRef.current > 75000) {
+              if (isRunningRef.current) addLog('No Deriv data response for 75 seconds; reconnecting market feeds.')
+              ws.close(4000, 'feed heartbeat timeout')
             }
           }, 20000)
         }
         ws.onmessage = (event) => {
           if (wsRef.current !== ws) return
+          lastSocketActivityRef.current = Date.now()
           try {
             const msg = JSON.parse(event.data)
             if (msg.msg_type === 'history' && msg.history?.prices) {
@@ -162,12 +169,16 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
                 pendingLiveTicksRef.current[symbol] = appendTickBuffer(pendingLiveTicksRef.current[symbol], msg.tick.quote)
               }
             }
+            if (msg.error) addLog(`Deriv feed error: ${msg.error.message || msg.error.code || 'request rejected'}`)
             if (msg.msg_type === 'balance' && msg.balance?.balance !== undefined) {
               accountBalanceRef.current = parseFloat(msg.balance.balance)
               setAccountBalance(accountBalanceRef.current)
               if (onBalanceUpdate) onBalanceUpdate(accountBalanceRef.current)
             }
-          } catch (e) {}
+          } catch (e) { addLog('A Deriv message could not be processed; feed monitoring continues.') }
+        }
+        ws.onerror = () => {
+          if (wsRef.current === ws && isRunningRef.current) addLog('Deriv WebSocket error; waiting for connection recovery.')
         }
         ws.onclose = (event) => {
           // A stale socket must never erase the newer socket's subscriptions or
