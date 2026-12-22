@@ -5,7 +5,7 @@ import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
-import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
+import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe, isValidTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -109,6 +109,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const consecutiveLossesRef = useRef(0)
   const signalsRef = useRef(signals)
   const consumedSignalsRef = useRef(new Set())
+  const lastSetupLogTickRef = useRef(0)
   useEffect(() => { signalsRef.current = signals }, [signals])
   useEffect(() => { const rule=getTimeframeRule(tradeType,subTradeType); if(rule && !rule.units.includes(timeframeUnit)){const unit=rule.defaultUnit;setTimeframeUnit(unit);setDurationValue(rule.ranges[unit][0])} }, [tradeType, subTradeType])
 
@@ -255,13 +256,13 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         if (tickHistoryRef.current.length < 20) {
           addLog('📡 Gathering market data...', true)
           const symbol = SYMBOL_MAP[selectedMarket]
-          await wsRequest({ ticks_history: symbol, count: 50, end: 'latest', style: 'ticks' })
-          await new Promise(r => setTimeout(r, 2000))
+          const seeded = await wsRequest({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks' })
+          if (seeded.history?.prices?.length) tickHistoryRef.current = seeded.history.prices.map(Number).filter(Number.isFinite).slice(-500)
+          if (tickHistoryRef.current.length < 20) { await new Promise(r => setTimeout(r, 300)); continue }
         }
 
         let independentOption = option
         if (!connectedMode) {
-          addLog('🔬 Analyzing market setup...')
           let analysis
 
           if (tradeType === 'Digits') {
@@ -279,25 +280,15 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
           }
 
           setConfidenceScore(analysis.confidence)
-          addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
-
-          const minConf = Math.max(parseFloat(minConfidence) || 70, consecutiveLossesRef.current >= 2 ? 82 : 0)
-          let waitTime = 0
-
-          // Wait silently for up to 20 seconds for a better setup
-          while (analysis.confidence < minConf && waitTime < 20000 && isRunningRef.current) {
-            addLog(`⏳ Waiting for stronger setup... (${analysis.confidence}%)`, true)
-            await new Promise(r => setTimeout(r, 5000))
-            waitTime += 5000
-
-            if (tradeType === 'Digits') analysis = analyzeDigitTrade(tickHistoryRef.current, predictedDigit, option, subTradeType)
-            else analysis = analyzePriceTrade(tickHistoryRef.current)
-            setConfidenceScore(analysis.confidence)
+          const tickCount = tickHistoryRef.current.length
+          if (tickCount !== lastSetupLogTickRef.current) {
+            addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
+            lastSetupLogTickRef.current = tickCount
           }
 
-          if (analysis.confidence < minConf) {
-            addLog(`⏸️ Setup score ${analysis.confidence} below threshold ${minConf}. No trade.`)
-            await new Promise(r => setTimeout(r, 1500))
+          const minConf = Math.max(parseFloat(minConfidence) || 70, consecutiveLossesRef.current >= 2 ? 82 : 0)
+          if (analysis.confidence < minConf || !analysis.signal) {
+            await new Promise(r => setTimeout(r, 300))
             continue
           }
 
@@ -311,6 +302,11 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         if (connectedMode) {
           const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id) && (consecutiveLossesRef.current < 2 || Number(item.setupScore || item.confidence || 0) >= 82))
           if (!signal) { await new Promise(r => setTimeout(r, 1000)); continue }
+          if (!isValidTimeframe(signal.tradeType, signal.timeframeUnit, signal.duration, signal.subTradeType)) {
+            consumedSignalsRef.current.add(signal.id)
+            addLog('Rejected Analysis Tool signal: unsupported duration or timeframe for its contract type.')
+            continue
+          }
           consumedSignalsRef.current.add(signal.id)
           executionSignal = signal
           const market = VOLATILITY_INDICES.find(name => SYMBOL_MAP[name] === signal.symbol)
@@ -407,6 +403,22 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const startBot = () => {
     setValidationError('')
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }
+    const baseStake = Number(stake)
+    const target = Number(targetProfit)
+    const stop = Number(stopLoss)
+    const martingale = Number(martingaleFactor)
+    const confidence = Number(minConfidence)
+    if (!Number.isFinite(baseStake) || baseStake <= 0) { setValidationError('Stake must be a valid amount greater than zero.'); return }
+    if (!Number.isFinite(target) || target <= 0) { setValidationError('Target profit must be greater than zero.'); return }
+    if (!Number.isFinite(stop) || stop <= 0) { setValidationError('Stop loss must be greater than zero.'); return }
+    if (!Number.isFinite(martingale) || martingale < 1 || martingale > 3) { setValidationError('Martingale factor must be between 1.0x and 3.0x.'); return }
+    if (!connectedMode) {
+      if (!SYMBOL_MAP[selectedMarket]) { setValidationError('Select a supported Deriv market.'); return }
+      if (!isValidTimeframe(tradeType, timeframeUnit, durationValue, subTradeType)) { setValidationError('Invalid duration or timeframe unit for the selected contract type. Correct the timeframe before running.'); return }
+      if (OPTIONS[subTradeType] && !OPTIONS[subTradeType].includes(option)) { setValidationError('Select a valid contract option.'); return }
+      if (tradeType === 'Digits' && (!/^\d$/.test(String(predictedDigit)))) { setValidationError('Predicted digit must be a whole number from 0 to 9.'); return }
+      if (!Number.isFinite(confidence) || confidence < 50 || confidence > 95) { setValidationError('Minimum setup score must be between 50 and 95.'); return }
+    }
     isRunningRef.current = true
     setIsRunning(true)
     sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0; consecutiveLossesRef.current = 0
