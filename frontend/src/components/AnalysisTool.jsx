@@ -193,11 +193,21 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
         const ranked=await rankLiveStrategyUniverse(MARKET_SYMBOLS.map(symbol=>({
           symbol, name:VOLATILITY_MARKETS.find(([,marketSymbol])=>marketSymbol===symbol)?.[0]||symbol,
           prices:windowsRef.current[symbol]?.values||[],
+          // The opportunity engine requires a non-empty livePrices buffer as
+          // proof of a post-subscription tick. Keep historical context in prices,
+          // but pass only genuinely live observations through livePrices.
+          livePrices:(windowsRef.current[symbol]?.source||[]).reduce((rows,source,index)=>source==='live'?[...rows,windowsRef.current[symbol].values[index]]:rows,[]),
           lastLiveAt:windowsRef.current[symbol]?.lastLiveAt||0,
           liveTicks:windowsRef.current[symbol]?.liveTicks||0
         })),config,{now,maxAgeMs:5000,minLiveTicks:1})
         const best=ranked[0]
         const selectedBest=findSelectedStrategyOpportunity(ranked,config)
+        // Keep the Signals panel diagnostic useful without flooding the feed.
+        const scanState=Object.values(windowsRef.current).filter(w=>w?.liveTicks>0).length;
+        if(now-cycleStartedAtRef.current<2500 && scanState>0 && !activeRef.current){
+          // Background research is deliberately independent from Denny Bots;
+          // Start controls publishing, not market-data collection.
+        }
         if(best){
           const marketCount=new Set(ranked.map(item=>item.symbol)).size
           setFinalSignal({researchOnly:true,market:best.marketName,tradeType:best.profile.tradeType,subTradeType:best.profile.subTradeType,option:best.signal.option,entryPoint:best.signal.entryPoint,contractDuration:best.signal.contractTimeframe,sampleSize:best.report.sampleSize,marketCount,score:best.score,detail:`Best research candidate across ${best.profile.tradeType} / ${best.profile.subTradeType || 'default'} and all supported profiles. Relative setup score only; not a calibrated win probability. Live execution remains restricted to the selected parameters and existing safety gates.`})
