@@ -302,6 +302,11 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         if (connectedMode) {
           const signal = [...signalsRef.current].find(item => isFreshSignal(item) && !consumedSignalsRef.current.has(item.id) && (consecutiveLossesRef.current < 2 || Number(item.setupScore || item.confidence || 0) >= 82))
           if (!signal) { await new Promise(r => setTimeout(r, 1000)); continue }
+          if (!isValidTimeframe(signal.tradeType, signal.timeframeUnit, signal.duration, signal.subTradeType)) {
+            consumedSignalsRef.current.add(signal.id)
+            addLog('Rejected Analysis Tool signal: unsupported duration or timeframe for its contract type.')
+            continue
+          }
           consumedSignalsRef.current.add(signal.id)
           executionSignal = signal
           const market = VOLATILITY_INDICES.find(name => SYMBOL_MAP[name] === signal.symbol)
