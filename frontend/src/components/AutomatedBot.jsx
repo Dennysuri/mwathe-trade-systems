@@ -269,7 +269,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         listeners.forEach(({ handler }) => wsRef.current?.removeEventListener('message', handler))
         historyLoadedRef.current = complete
         historyLoadInFlightRef.current = false
-        if (!complete) addLog(`Market data incomplete (${completedCount}/${totalMarkets}); waiting for feeds.`)
         resolve()
       }
       if (totalMarkets === 0) return finish(true)
@@ -410,7 +409,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN || researchInFlightRef.current) return
     researchInFlightRef.current = true
     try { await scanMarkets() }
-    catch (error) { addLog('Market research temporarily unavailable.') }
+    catch (error) { /* Background research failures stay out of the execution feed. */ }
     finally { researchInFlightRef.current = false }
   }
 
@@ -457,22 +456,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
             option: config.option, predictedDigit: config.predictedDigit,
             duration: config.duration, timeframeUnit: config.timeframeUnit
           })
-          if (strategyStatus.blocked) {
-            const stateKey = `post-loss:${strategyStatus.key}:${strategyStatus.consecutiveLosses}`
-            if (lastResearchNoticeRef.current !== stateKey) {
-              addLog('Post-loss protection active; scanning for a stronger setup.')
-              lastResearchNoticeRef.current = stateKey
-            }
-          } else {
-            const stateKey = activeFeeds < UNIQUE_MARKETS.length
-              ? `feeds:${activeFeeds}` : `monitoring:${activeFeeds}`
-            if (lastResearchNoticeRef.current !== stateKey) {
-              addLog(activeFeeds < UNIQUE_MARKETS.length
-                ? `Restoring live market feeds (${activeFeeds}/${UNIQUE_MARKETS.length}).`
-                : `Monitoring ${activeFeeds} live markets; awaiting a qualified entry.`)
-              lastResearchNoticeRef.current = stateKey
-            }
-          }
+          // No-entry scans and feed readiness are tracked in the background, not printed.
           await new Promise(r => setTimeout(r, 1000))
           continue
         }
@@ -486,11 +470,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         // calibrated probability and must not impose arbitrary entry delays.
         const adaptiveGate = getAdaptiveStrategyStatus(signal, Date.now())
         if (adaptiveGate.blocked) {
-          const stateKey = `post-loss:${adaptiveGate.key}:${adaptiveGate.consecutiveLosses}`
-          if (lastResearchNoticeRef.current !== stateKey) {
-            addLog('Post-loss protection active; scanning for a stronger setup.')
-            lastResearchNoticeRef.current = stateKey
-          }
+          // Continue evaluating in the background until protection permits an entry.
           await new Promise(resolve => setTimeout(resolve, Math.min(5000, Math.max(500, adaptiveGate.blockedUntil - Date.now()))))
           continue
         }
