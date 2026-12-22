@@ -5,7 +5,7 @@ import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
-import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
+import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe, isValidTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -109,6 +109,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const consecutiveLossesRef = useRef(0)
   const signalsRef = useRef(signals)
   const consumedSignalsRef = useRef(new Set())
+  const lastSetupLogTickRef = useRef(0)
   useEffect(() => { signalsRef.current = signals }, [signals])
   useEffect(() => { const rule=getTimeframeRule(tradeType,subTradeType); if(rule && !rule.units.includes(timeframeUnit)){const unit=rule.defaultUnit;setTimeframeUnit(unit);setDurationValue(rule.ranges[unit][0])} }, [tradeType, subTradeType])
 
@@ -255,13 +256,13 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         if (tickHistoryRef.current.length < 20) {
           addLog('📡 Gathering market data...', true)
           const symbol = SYMBOL_MAP[selectedMarket]
-          await wsRequest({ ticks_history: symbol, count: 50, end: 'latest', style: 'ticks' })
-          await new Promise(r => setTimeout(r, 2000))
+          const seeded = await wsRequest({ ticks_history: symbol, count: 200, end: 'latest', style: 'ticks' })
+          if (seeded.history?.prices?.length) tickHistoryRef.current = seeded.history.prices.map(Number).filter(Number.isFinite).slice(-500)
+          if (tickHistoryRef.current.length < 20) { await new Promise(r => setTimeout(r, 300)); continue }
         }
 
         let independentOption = option
         if (!connectedMode) {
-          addLog('🔬 Analyzing market setup...')
           let analysis
 
           if (tradeType === 'Digits') {
@@ -279,25 +280,15 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
           }
 
           setConfidenceScore(analysis.confidence)
-          addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
-
-          const minConf = Math.max(parseFloat(minConfidence) || 70, consecutiveLossesRef.current >= 2 ? 82 : 0)
-          let waitTime = 0
-
-          // Wait silently for up to 20 seconds for a better setup
-          while (analysis.confidence < minConf && waitTime < 20000 && isRunningRef.current) {
-            addLog(`⏳ Waiting for stronger setup... (${analysis.confidence}%)`, true)
-            await new Promise(r => setTimeout(r, 5000))
-            waitTime += 5000
-
-            if (tradeType === 'Digits') analysis = analyzeDigitTrade(tickHistoryRef.current, predictedDigit, option, subTradeType)
-            else analysis = analyzePriceTrade(tickHistoryRef.current)
-            setConfidenceScore(analysis.confidence)
+          const tickCount = tickHistoryRef.current.length
+          if (tickCount !== lastSetupLogTickRef.current) {
+            addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
+            lastSetupLogTickRef.current = tickCount
           }
 
-          if (analysis.confidence < minConf) {
-            addLog(`⏸️ Setup score ${analysis.confidence} below threshold ${minConf}. No trade.`)
-            await new Promise(r => setTimeout(r, 1500))
+          const minConf = Math.max(parseFloat(minConfidence) || 70, consecutiveLossesRef.current >= 2 ? 82 : 0)
+          if (analysis.confidence < minConf || !analysis.signal) {
+            await new Promise(r => setTimeout(r, 300))
             continue
           }
 
@@ -407,6 +398,23 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const startBot = () => {
     setValidationError('')
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }
+    const baseStake = Number(stake)
+    const target = Number(targetProfit)
+    const stop = Number(stopLoss)
+    const martingale = Number(martingaleFactor)
+    const confidence = Number(minConfidence)
+    if (!Number.isFinite(baseStake) || baseStake <= 0) { setValidationError('Stake must be a valid amount greater than zero.'); return }
+    if (!Number.isFinite(target) || target <= 0) { setValidationError('Target profit must be greater than zero.'); return }
+    if (!Number.isFinite(stop) || stop <= 0) { setValidationError('Stop loss must be greater than zero.'); return }
+    if (!Number.isFinite(martingale) || martingale < 1 || martingale > 3) { setValidationError('Martingale factor must be between 1.0x and 3.0x.'); return }
+    if (!connectedMode) {
+      if (!SYMBOL_MAP[selectedMarket]) { setValidationError('Select a supported Deriv market.'); return }
+      if (!isValidTimeframe(tradeType, timeframeUnit, durationValue, subTradeType)) { setValidationError('Invalid duration or timeframe unit for the selected contract type. Correct the timeframe before running.'); return }
+      if (!OPTIONS[subTradeType]?.includes(option)) { setValidationError('Select a valid contract option.'); return }
+      if (option === 'Both') { setValidationError('Select one explicit contract option; Both cannot be sent to Deriv.'); return }
+      if (tradeType === 'Digits' && (!/^\\d$/.test(String(predictedDigit)))) { setValidationError('Predicted digit must be a whole number from 0 to 9.'); return }
+      if (!Number.isFinite(confidence) || confidence < 50 || confidence > 95) { setValidationError('Minimum setup score must be between 50 and 95.'); return }
+    }
     isRunningRef.current = true
     setIsRunning(true)
     sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0; consecutiveLossesRef.current = 0
@@ -428,47 +436,3 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
     setLogs([])
     try { localStorage.removeItem('mwathe:denny-bots-logs:v1') } catch {}
     shouldAutoScrollRef.current=true
-    setValidationError('')
-  }
-  useEffect(() => {
-    if (!connectedMode) return
-    if (analysisRunning && !isRunningRef.current) startBot()
-    else if (!analysisRunning && isRunningRef.current) stopBot()
-  }, [analysisRunning, connectedMode])
-
-  const rules = TIMEFRAME_RULES[tradeType]
-  const winRate = totalTrades > 0 ? ((wins / totalTrades) * 100).toFixed(1) : '0.0'
-  return (
-    <div className="h-full min-h-0 flex flex-col bg-gray-950 text-white p-2 overflow-hidden">
-      <div className="flex items-center gap-2 pb-1 border-b border-gray-800 mb-2 flex-shrink-0"><div className="w-7 h-7 bg-gradient-to-br from-orange-500 to-green-500 rounded-lg flex items-center justify-center"><Activity size={16} className="text-white" /></div><div><h2 className="text-base font-bold text-white">Denny Bots</h2></div></div>
-      {validationError && <div className="bg-red-900/20 border border-red-500/50 rounded-lg p-2 mb-2 flex items-center gap-2 flex-shrink-0"><AlertCircle size={12} className="text-red-500" /><p className="text-red-400 text-[10px] font-medium">{validationError}</p></div>}
-      <div className="bg-gray-900 rounded-lg p-2 border border-gray-800 mb-2 flex-shrink-0 min-h-0 overflow-y-auto" style={{maxHeight: '28vh'}}>
-        <h3 className="text-white font-bold text-xs flex items-center gap-1 mb-2"><Target size={12} className="text-orange-500" /> Parameters</h3>
-        <label className="flex items-center justify-between bg-black/60 border border-sky-500/30 rounded px-2 py-2 mb-2 text-xs"><span className="font-bold text-sky-300">Connect Analysis Tool</span><input type="checkbox" checked={connectedMode} onChange={e => onConnectedModeChange(e.target.checked)} disabled={isRunning} /></label>
-        {connectedMode && <p className="text-[10px] text-sky-300 mb-2">Analysis Tool supplies the strategy. Stake, target, stop loss and recovery remain local.</p>}
-        
-        {!connectedMode && <>
-        <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold">Market</label><select value={selectedMarket} onChange={e => setSelectedMarket(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white">{VOLATILITY_INDICES.map(m => <option key={m} className="text-white">{m}</option>)}</select></div>
-        <div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Type</label><select value={tradeType} onChange={e => setTradeType(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white">{TRADE_TYPES.map(t => <option key={t} className="text-white">{t}</option>)}</select></div>{SUB_TRADE_TYPES[tradeType]?.length > 0 && <div><label className="text-[10px] text-gray-400 uppercase font-bold">Sub Type</label><select value={subTradeType} onChange={e => setSubTradeType(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white">{SUB_TRADE_TYPES[tradeType].map(t => <option key={t} className="text-white">{t}</option>)}</select></div>}</div>
-        <div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Timeframe Unit</label><select value={activeTimeframeUnit} onChange={e=>{const unit=e.target.value;setTimeframeUnit(unit);setDurationValue(getTimeframeRule(tradeType,subTradeType).ranges[unit][0])}} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white">{activeRule.units.map(unit=><option key={unit}>{unit}</option>)}</select></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Value Space ({activeRule.ranges[activeTimeframeUnit][0]}–{activeRule.ranges[activeTimeframeUnit][1]})</label><input type="number" min={activeRule.ranges[activeTimeframeUnit][0]} max={activeRule.ranges[activeTimeframeUnit][1]} value={durationValue} onChange={e=>setDurationValue(e.target.value)} disabled={isRunning || connectedMode || activeTimeframeUnit==='Auto'} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white"/></div></div>
-        {subTradeType && OPTIONS[subTradeType] && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold mb-1 block">Option</label><div className="grid grid-cols-3 gap-1">{OPTIONS[subTradeType].map(opt => <button key={opt} onClick={() => setOption(opt)} disabled={isRunning || connectedMode} className={`py-1.5 rounded text-xs font-bold border ${option === opt ? 'bg-green-500/20 border-green-500 text-green-400' : 'bg-black border-gray-700 text-gray-400'}`}>{opt}</button>)}</div></div>}
-        {tradeType === 'Digits' && subTradeType === 'Over/Under' && <div className="mb-2"><label className="text-[10px] text-gray-400 uppercase font-bold">Digit (0-9)</label><input type="number" min="0" max="9" value={predictedDigit} onChange={e => setPredictedDigit(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div>}
-        </>}
-        <div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Stake</label><input type="number" step="0.01" value={stake} onChange={e => setStake(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Martingale</label><input type="number" step="0.1" value={martingaleFactor} onChange={e => setMartingaleFactor(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div></div>
-        {!connectedMode && (<div className="grid grid-cols-2 gap-2 mb-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Min Confidence %</label><input type="number" min="50" max="95" value={minConfidence} onChange={e => setMinConfidence(e.target.value)} disabled={isRunning || connectedMode} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Current Setup Score</label><div className={`w-full border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 font-bold ${confidenceScore >= 70 ? 'text-green-400' : confidenceScore >= 50 ? 'text-orange-400' : 'text-red-400'}`}>{confidenceScore.toFixed(0)}%</div></div></div>)}
-        <div className="grid grid-cols-2 gap-2"><div><label className="text-[10px] text-gray-400 uppercase font-bold">Target</label><input type="number" step="0.01" value={targetProfit} onChange={e => setTargetProfit(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div><div><label className="text-[10px] text-gray-400 uppercase font-bold">Stop Loss</label><input type="number" step="0.01" value={stopLoss} onChange={e => setStopLoss(e.target.value)} disabled={isRunning} className="w-full bg-black border border-gray-700 rounded px-2 py-1.5 text-xs mt-0.5 text-white" /></div></div>
-      </div>
-      <div className="bg-gray-900 rounded-lg p-2 border border-green-500/30 mb-2 flex-shrink-0"><h3 className="text-white font-bold text-xs mb-1 flex items-center gap-1"><TrendingUp size={12} className="text-green-500" /> Performance</h3><div className="grid grid-cols-4 gap-1 text-center"><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">P/L</p><p className={`font-bold text-xs ${currentPL >= 0 ? 'text-green-500' : 'text-red-500'}`}>{currentPL >= 0 ? '+' : ''}{currentPL.toFixed(2)}</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Win Rate</p><p className="text-sky-400 font-bold text-xs">{winRate}%</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Trades</p><p className="text-white font-bold text-xs">{totalTrades}</p></div><div className="bg-black/50 rounded p-1"><p className="text-[9px] text-gray-400">Next</p><p className="text-orange-400 font-bold text-xs">{currentStake.toFixed(2)}</p></div></div></div>
-      <div className="grid grid-cols-3 gap-2 flex-shrink-0 mb-2">
-        {!connectedMode && <><button onClick={startBot} disabled={isRunning} className="py-2 rounded-lg font-bold text-xs bg-green-500 text-black"><Play size={14}/> Run</button><button onClick={stopBot} disabled={!isRunning} className="py-2 rounded-lg font-bold text-xs bg-red-500 text-white"><Square size={14}/> Stop</button></>}
-        <button onClick={resetBot} disabled={isRunning || activeContractId !== null} className={`py-2 rounded-lg font-bold text-xs ${isRunning || activeContractId !== null?'bg-gray-900 text-gray-600':'bg-gray-800 border border-gray-700 text-orange-400'}`}><RefreshCw size={14}/> Reset</button>
-      </div>
-      <div className="bg-black rounded-lg border border-gray-800 overflow-hidden flex-1 min-h-0 flex flex-col">
-        <div className="bg-gray-900 px-2 py-1 flex items-center justify-between gap-2 border-b border-gray-800 flex-shrink-0"><div className="flex items-center gap-1"><Terminal size={10} className="text-green-500" /><span className="text-[10px] text-gray-400 font-bold">ANALYSIS LOG</span></div><button type="button" onClick={async()=>{const copied=await copyLogFeed(logs);addLog(copied?"📋 Complete log feed copied to clipboard.":"⚠️ Clipboard unavailable; try long-pressing a log entry.")}} className="text-[10px] font-semibold text-sky-300 px-2 py-1 rounded border border-gray-700 active:bg-gray-700">Copy all</button></div>
-        <div ref={logRef} onScroll={() => { const el=logRef.current; if(el) shouldAutoScrollRef.current=el.scrollHeight-el.scrollTop-el.clientHeight<60 }} className="log-selectable flex-1 p-2 overflow-y-auto font-mono text-[10px] space-y-0.5" style={{scrollBehavior: 'smooth'}}>
-          {logs.map((log, i) => <p key={i} className={log.includes('✅') || log.includes('WON') || log.includes('TARGET') ? 'text-green-400' : log.includes('❌') || log.includes('LOST') || log.includes('Error') ? 'text-red-500' : log.includes('🚀') || log.includes('📊') || log.includes('') ? 'text-sky-400' : log.includes('⏹️') || log.includes('⚠️') ? 'text-orange-400' : 'text-gray-400'}>{log}</p>)}
-        </div>
-      </div>
-    </div>
-  )
-}
