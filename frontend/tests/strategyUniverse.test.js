@@ -15,7 +15,7 @@ test('strategy universe covers all supported families and a duration ladder', ()
   assert.equal(selected.duration, 4);
   assert.equal(selected.timeframeUnit, 'Ticks');
   assert.ok(profiles.some(item => item.profileId === 'Vanillas|Call/Put|Minutes|1'));
-  assert.equal(getStrategyUniverseDefinitions().length, 89);
+  assert.equal(getStrategyUniverseDefinitions().length, 86);
 });
 
 test('strategy universe ranks market and subtype candidates together while preserving research-only status', async () => {
@@ -43,4 +43,21 @@ test('AUTO timeframe does not append a synthetic fixed-duration profile', () => 
   assert.ok(profiles.some(item => item.timeframeUnit === 'Seconds' && item.duration >= 15 && item.duration <= 59));
   assert.ok(profiles.some(item => item.timeframeUnit === 'Minutes' && item.duration >= 1 && item.duration <= 59));
   assert.ok(profiles.some(item => item.timeframeUnit === 'Hours' && item.duration >= 1 && item.duration <= 23));
+});
+
+test('Accumulator duration is adaptive and never taken from the hidden timeframe setting', async () => {
+  const { selectAccumulatorPlan } = await import('../src/services/accumulatorIntelligence.js');
+  const steady = Array.from({ length: 120 }, (_, i) => 100 + i * 0.01);
+  const steadyPlan = selectAccumulatorPlan(steady, 1);
+  assert.equal(steadyPlan.duration, 85);
+  assert.equal(steadyPlan.timeframeUnit, 'Ticks');
+  assert.equal(steadyPlan.growthRate, 0.01);
+
+  const expanding = [100];
+  for (let i = 1; i < 100; i++) expanding.push(expanding.at(-1) + 0.01);
+  for (let i = 0; i < 20; i++) expanding.push(expanding.at(-1) + 0.1);
+  const expandingPlan = selectAccumulatorPlan(expanding, 1);
+  assert.equal(expandingPlan.duration, 10);
+  assert.ok(expandingPlan.duration < steadyPlan.duration);
+  assert.equal(selectAccumulatorPlan([100, 101, 102], 1), null);
 });
