@@ -226,8 +226,9 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
             }else{
               addLog('Scan complete: no fully qualified opportunity matched the selected contract; no signal sent.')
             }
+            // Keep 100% visible until the next one-second scan update begins
+            // the following cycle; do not publish again during this cycle.
             cycleStartedAtRef.current=Date.now()
-            setProgress(0)
           }else{
             setProgress(Math.min(99,elapsed/cycleMs*100))
           }
