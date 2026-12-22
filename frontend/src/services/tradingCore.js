@@ -25,7 +25,7 @@ export function getContractIntent(signal) {
   if (tradeType==='Multipliers') return {contract_type:option==='Up'?'MULTUP':'MULTDOWN',multiplier:Number(signal.multiplier || 100)};
   if (tradeType==='Accumulators') return {contract_type:'ACCU',growth_rate:Number(signal.growthRate || 0.01)};
   if (tradeType==='Vanillas' && subTradeType==='Call/Put') return {contract_type:option==='Call'?'VANILLALONGCALL':'VANILLALONGPUT'};
-  if (tradeType==='Turbos' && subTradeType==='Turbos') return {contract_type:option==='Up'?'TURBOSLONG':'TURBOSSHORT'};
+  if (tradeType==='Turbos' && subTradeType==='Turbos') return {contract_type:option==='Up'?'TURBOSLONG':'TURBOSSHORT',barrier:String(signal.barrier ?? '')};
   return null;
 }
 
