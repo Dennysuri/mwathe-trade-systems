@@ -193,6 +193,10 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
         const ranked=await rankLiveStrategyUniverse(MARKET_SYMBOLS.map(symbol=>({
           symbol, name:VOLATILITY_MARKETS.find(([,marketSymbol])=>marketSymbol===symbol)?.[0]||symbol,
           prices:windowsRef.current[symbol]?.values||[],
+          // The opportunity engine requires a non-empty livePrices buffer as
+          // proof of a post-subscription tick. Keep historical context in prices,
+          // but pass only genuinely live observations through livePrices.
+          livePrices:windowsRef.current[symbol]?.liveTicks>0?[windowsRef.current[symbol].values.at(-1)]:[],
           lastLiveAt:windowsRef.current[symbol]?.lastLiveAt||0,
           liveTicks:windowsRef.current[symbol]?.liveTicks||0
         })),config,{now,maxAgeMs:5000,minLiveTicks:1})
