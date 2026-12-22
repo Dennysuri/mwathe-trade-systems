@@ -8,7 +8,8 @@ import { createMarketWindow, seedMarketWindow, appendLiveTick, isLiveReady } fro
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
-  const value = (entries || []).join('\n');
+  const value = (entries || []).join('
+');
   try { if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(value); return true; } } catch {}
   try {
     const textarea = document.createElement('textarea'); textarea.value = value;
@@ -19,6 +20,8 @@ const copyLogFeed = async (entries) => {
     const copied = document.execCommand('copy'); textarea.remove(); return copied;
   } catch { return false; }
 };
+
+const HIGH_QUALITY_SIGNAL_SCORE = 75; // Relative setup-strength threshold, not a win probability.
 
 const SUB_TRADE_TYPES = {
   Accumulators: [], Vanillas: ['Call/Put'], Turbos: ['Turbos'], Multipliers: ['Multipliers'],
@@ -78,7 +81,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
   const [tradeType,setTradeType]=useState('Digits'),[subTradeType,setSubTradeType]=useState('Over/Under'),[option,setOption]=useState('Over')
   const [predictedDigit,setPredictedDigit]=useState('5'),[analysisDuration,setAnalysisDuration]=useState(10),[lastDigits,setLastDigits]=useState(300)
   const [timeframeUnit,setTimeframeUnit]=useState('Ticks'),[durationValue,setDurationValue]=useState(1),[validationError,setValidationError]=useState('')
-  const wsRef=useRef(null),windowsRef=useRef({}),pricesRef=useRef({}),lastTickAtRef=useRef({}),timerRef=useRef(null),activeRef=useRef(false),scanInFlightRef=useRef(false),lastEmittedSignalRef=useRef({}),cycleStartedAtRef=useRef(Date.now()),configRef=useRef(null),proposalReqIdRef=useRef(920000),paperQuoteRequestsRef=useRef(new Map()),paperQuoteInFlightRef=useRef(new Set())
+  const wsRef=useRef(null),windowsRef=useRef({}),pricesRef=useRef({}),lastTickAtRef=useRef({}),timerRef=useRef(null),activeRef=useRef(false),scanInFlightRef=useRef(false),lastEmittedSignalRef=useRef({}),scanSignalPublishedRef=useRef(false),cycleStartedAtRef=useRef(Date.now()),configRef=useRef(null),proposalReqIdRef=useRef(920000),paperQuoteRequestsRef=useRef(new Map()),paperQuoteInFlightRef=useRef(new Set())
   const activeRule = getTimeframeRule(tradeType, subTradeType)
   const activeTimeframeUnit = activeRule.units.includes(timeframeUnit) ? timeframeUnit : activeRule.defaultUnit
   const addLog=msg=>setAiLogs(prev=>[...prev.slice(-1999),`[${new Date().toLocaleTimeString()}] ${msg}`])
@@ -201,17 +204,19 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
           liveTicks:windowsRef.current[symbol]?.liveTicks||0
         })),config,{now,maxAgeMs:5000,minLiveTicks:1})
         const best=ranked[0]
-        const selectedBest=findSelectedStrategyOpportunity(ranked,config)
+        const selectedBest=findSelectedStrategyOpportunity(ranked.filter(item=>item.report?.candidate&&item.score>=HIGH_QUALITY_SIGNAL_SCORE),config)
         if(best){
           const marketCount=new Set(ranked.map(item=>item.symbol)).size
           setFinalSignal({researchOnly:true,market:best.marketName,tradeType:best.profile.tradeType,subTradeType:best.profile.subTradeType,option:best.signal.option,entryPoint:best.signal.entryPoint,contractDuration:best.signal.contractTimeframe,sampleSize:best.report.sampleSize,marketCount,score:best.score,detail:`Best research candidate across ${best.profile.tradeType} / ${best.profile.subTradeType || 'default'} and all supported profiles. Relative setup score only; not a calibrated win probability. Live execution remains restricted to the selected parameters and existing safety gates.`})
         }
-        if(activeRef.current&&selectedBest)publishCandidate(selectedBest,config)
         if(activeRef.current){
           const elapsed=now-cycleStartedAtRef.current,cycleMs=config.analysisDuration*1000
-          setProgress(Math.min(99,elapsed/cycleMs*100))
-          if(elapsed>=cycleMs){cycleStartedAtRef.current=now;setProgress(0)}
-
+          if(elapsed>=cycleMs){cycleStartedAtRef.current=now;scanSignalPublishedRef.current=false}
+          if(!scanSignalPublishedRef.current&&selectedBest?.report?.candidate&&selectedBest.score>=HIGH_QUALITY_SIGNAL_SCORE){
+            publishCandidate(selectedBest,config)
+            scanSignalPublishedRef.current=true
+          }
+          setProgress(Math.min(99,(now-cycleStartedAtRef.current)/cycleMs*100))
         }else if(!ranked.length&&now%15000<1000)addLog('Background research active: waiting for fresh live ticks across the market set.')
       }catch(error){addLog(`Strategy research error: ${error.message}`)}
       finally{scanInFlightRef.current=false}
@@ -229,7 +234,7 @@ export default function AnalysisTool({isAnalyzing,setIsAnalyzing,progress,setPro
     if(!token||!accountId){setValidationError('Connect a Deriv account before starting selected-strategy validation.');return}
     if(tradeType==='Digits'&&(!Number.isInteger(Number(predictedDigit))||predictedDigit===''||Number(predictedDigit)<0||Number(predictedDigit)>9)){setValidationError('Enter a whole-number target digit from 0 to 9.');return}
     if(!wsRef.current||wsRef.current.readyState!==WebSocket.OPEN){setValidationError('The continuous Deriv feed is not connected yet. Wait for live market data.');return}
-    cycleStartedAtRef.current=Date.now();setProgress(0);setFinalSignal(null);activeRef.current=true;setIsAnalyzing(true)
+    cycleStartedAtRef.current=Date.now();scanSignalPublishedRef.current=false;setProgress(0);setFinalSignal(null);activeRef.current=true;setIsAnalyzing(true)
     addLog('Selected-parameter validation started. Background market research was already running.')
   }
   const handleStop=()=>{stopScanner();addLog('Selected validation and signal publication stopped. Continuous market research remains active.')}
