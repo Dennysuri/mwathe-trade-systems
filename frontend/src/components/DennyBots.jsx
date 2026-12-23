@@ -110,7 +110,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const consecutiveLossesRef = useRef(0)
   const signalsRef = useRef(signals)
   const consumedSignalsRef = useRef(new Set())
-  const lastSetupLogTickRef = useRef(0)
+  const lastSetupLogSignatureRef = useRef('')
   useEffect(() => { signalsRef.current = signals }, [signals])
   useEffect(() => { const rule=getTimeframeRule(tradeType,subTradeType); if(rule && !rule.units.includes(timeframeUnit)){const unit=rule.defaultUnit;setTimeframeUnit(unit);setDurationValue(rule.ranges[unit][0])} }, [tradeType, subTradeType])
 
@@ -324,10 +324,11 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
           }
 
           setConfidenceScore(analysis.confidence)
-          const tickCount = tickHistoryRef.current.length
-          if (tickCount !== lastSetupLogTickRef.current) {
-            addLog(`📊 Setup score: ${analysis.confidence}/100 | Signals: ${analysis.reasons.join(', ')}`)
-            lastSetupLogTickRef.current = tickCount
+          const scoreBand = Math.floor(Number(analysis.confidence || 0) / 10)
+          const setupSignature = `${analysis.signal || 'NO_SIGNAL'}|${(analysis.reasons || []).join('|')}|${scoreBand}`
+          if (setupSignature !== lastSetupLogSignatureRef.current) {
+            addLog(`📊 Setup changed: ${analysis.confidence}/100 | ${analysis.signal || 'No entry'} | ${(analysis.reasons || []).join(', ')}`)
+            lastSetupLogSignatureRef.current = setupSignature
           }
 
           const minConf = Math.max(parseFloat(minConfidence) || 70, consecutiveLossesRef.current >= 2 ? 82 : 0)
@@ -365,7 +366,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         } else {
           const symbol = SYMBOL_MAP[selectedMarket]
           const tradeStake = roundStake(currentStakeRef.current)
-          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put','No Touch'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(['Touch & No Touch'].includes(tradeType)||subTradeType==='Higher/Lower')?(down?'-':'+')+distance.toFixed(4):tradeType==='Turbos'?(independentOption==='Up'?'-':'+')+Math.max(0.01,distance).toFixed(2):''; const timing = tradeType === 'Accumulators' ? selectAccumulatorPlan(tickHistoryRef.current, tradeStake) : normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType); if (tradeType === 'Accumulators' && !timing) throw new Error('Accumulator analysis needs at least 30 recent ticks before selecting a duration.'); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,...timing,timeframeMode:tradeType==='Accumulators'?'Auto':activeTimeframeUnit==='Auto'?'Auto':'Selected',createdAt:Date.now(),expiryEpoch:Date.now()/1000+Number(timing.duration)*({Ticks:1,Seconds:1,Minutes:60,Hours:3600}[timing.timeframeUnit]||1)}
+          const recentTicks = tickHistoryRef.current.slice(-20); const spot = recentTicks.at(-1); const atr = recentTicks.slice(1).reduce((sum,value,index)=>sum+Math.abs(value-recentTicks[index]),0)/Math.max(1,recentTicks.length-1); const down = ['Fall','Lower','Down','Put'].includes(independentOption); const distance = Math.max(atr*(tradeType==='Touch & No Touch'?3:2),Math.abs(spot||1)*0.0001); const barrier = tradeType==='Digits'?String(predictedDigit):(['Touch & No Touch'].includes(tradeType)||subTradeType==='Higher/Lower')?(down?'-':'+')+distance.toFixed(4):tradeType==='Turbos'?(independentOption==='Up'?'-':'+')+Math.max(0.01,distance).toFixed(2):''; const timing = tradeType === 'Accumulators' ? selectAccumulatorPlan(tickHistoryRef.current, tradeStake) : normalizeTimeframe(tradeType,timeframeUnit,durationValue,subTradeType); if (tradeType === 'Accumulators' && !timing) throw new Error('Accumulator analysis needs at least 30 recent ticks before selecting a duration.'); const signal = {symbol,tradeType,subTradeType,option:independentOption,predictedDigit,barrier,...timing,timeframeMode:tradeType==='Accumulators'?'Auto':activeTimeframeUnit==='Auto'?'Auto':'Selected',createdAt:Date.now(),expiryEpoch:Date.now()/1000+Number(timing.duration)*({Ticks:1,Seconds:1,Minutes:60,Hours:3600}[timing.timeframeUnit]||1)}
           executionSignal = signal
           proposalReq = buildProposal(signal, tradeStake, currency)
         }
@@ -411,11 +412,9 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
           lossesRef.current += 1
           consecutiveLossesRef.current += 1
           const martingale = parseFloat(martingaleFactor) || 1.5
-          currentStakeRef.current = consecutiveLossesRef.current >= 2
-            ? roundStake(parseFloat(stake))
-            : boundedNextStake(stake, currentStakeRef.current, Math.min(martingale, 1.25), consecutiveLossesRef.current)
-          addLog(`❌ LOST -${profit.toFixed(2)} | Conservative recovery stake: ${currentStakeRef.current.toFixed(2)}`)
-          if (consecutiveLossesRef.current >= 2) addLog('⚠️ Loss streak: entering bounded recovery assessment. New entries remain subject to session stop-loss and 3x stake cap.')
+          currentStakeRef.current = boundedNextStake(stake, currentStakeRef.current, martingale, consecutiveLossesRef.current, 3)
+          addLog(`❌ LOST -${Math.abs(profit).toFixed(2)} | Next recovery stake: ${currentStakeRef.current.toFixed(2)} (${martingale.toFixed(2)}x configured, maximum 3x base)`)
+          if (consecutiveLossesRef.current >= 2) addLog('⚠️ Loss streak: recovery remains active; entries remain subject to session stop-loss and the 3x stake cap.')
         }
 
         setTotalTrades(totalTradesRef.current)
