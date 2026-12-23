@@ -2,19 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rankLiveMarketOpportunities } from './liveOpportunityEngine.js';
 
-test('preloaded history plus a fresh live tick can start analysis without 200 live ticks', async () => {
+test('preloaded history plus a short fresh live window can start analysis without 200 live ticks', async () => {
   const diagnostics = [];
   const ranked = await rankLiveMarketOpportunities([{
     symbol: 'R_10',
     prices: Array.from({ length: 250 }, (_, index) => 100 + index / 100),
-    livePrices: [102.51],
-    liveTicks: 1,
+    livePrices: Array.from({ length: 10 }, (_, index) => 102.51 + index / 100),
+    liveTicks: 10,
     lastLiveAt: 10000
   }], { tradeType: 'Digits', subTradeType: 'Over/Under', option: 'Over', predictedDigit: 3, duration: 1, timeframeUnit: 'Ticks' }, {
-    now: 10000, minLiveTicks: 1,
+    now: 10000, minLiveTicks: 10,
     onMarketEvaluation: result => diagnostics.push(result)
   });
-  assert.notEqual(diagnostics[0]?.status, 'WAITING_FOR_FIRST_LIVE_TICK');
+  assert.notEqual(diagnostics[0]?.status, 'WAITING_FOR_LIVE_VALIDATION');
+  assert.notEqual(diagnostics[0]?.status, 'WAITING_FOR_LIVE_VALIDATION');
   assert.notEqual(diagnostics[0]?.status, 'INSUFFICIENT_LIVE_TICKS');
   assert.ok(['QUALIFIED_CANDIDATE', 'WATCH_CANDIDATE', 'ANALYSED_NO_SIGNAL'].includes(diagnostics[0]?.status));
   assert.ok(Array.isArray(ranked));
