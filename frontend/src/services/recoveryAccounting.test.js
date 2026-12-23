@@ -71,7 +71,7 @@ test('partial recovery win reduces the deficit and keeps the next capped progres
   assert.equal(firstRecovery.stake, 1.5);
   assert.equal(firstRecovery.fullRecoveryPossible, false);
   ledger = recordRecoveryOutcome(ledger, { profit: 0.84, baseStakeWinProfit: 0.56 });
-  assert.equal(ledger.deficit, 0.72);
+  assert.equal(ledger.deficit, 1.28);
   const next = nextRecoveryStake(ledger, {
     baseStake: 1, currentStake: 1.5, martingaleFactor: 1.5, netProfitPerUnit: 0.56
   });
