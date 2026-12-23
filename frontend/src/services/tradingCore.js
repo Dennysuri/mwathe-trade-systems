@@ -55,6 +55,14 @@ export function buildProposal(signal, stake, currency='USD') {
   } else if (signal.tradeType==='Vanillas') {
     const expiry=Number(signal.expiryEpoch);
     if (!Number.isFinite(expiry) || expiry<=Math.floor(Date.now()/1000)) throw new Error('Vanilla signal has no valid future expiry.');
+    // Deriv Vanilla options require exactly one strike barrier. Use the signal's
+    // analyzed strike when present; otherwise use the documented at-the-money
+    // strike, not an empty value or a two-barrier payload.
+    const rawStrike = String(signal.barrier ?? '').trim() || '+0.00';
+    if (!/^[+-]?(?:\\d+\\.?\\d*|\\.\\d+)$/.test(rawStrike)) {
+      throw new Error('Vanilla options require one numeric strike barrier. No trade was sent.');
+    }
+    request.barrier = rawStrike.startsWith('+') || rawStrike.startsWith('-') ? rawStrike : `+${rawStrike}`;
     // Deriv requires date_expiry as a whole Unix timestamp in seconds.
     // Standalone signals can contain fractional seconds because they are built from Date.now().
     request.date_expiry=Math.ceil(expiry);
