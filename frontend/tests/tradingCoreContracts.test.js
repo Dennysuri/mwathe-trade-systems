@@ -34,7 +34,8 @@ test('proposal builder routes every supported subtype and option to its Deriv co
 
 test('contract-specific duration fields are respected', () => {
   const accumulator = buildProposal({...base,tradeType:'Accumulators',subTradeType:'',option:'Up',duration:85},1,'USD');
-  assert.equal(accumulator.duration,85); assert.equal(accumulator.duration_unit,'t');
+  assert.equal(accumulator.duration,undefined); assert.equal(accumulator.duration_unit,undefined); assert.equal(accumulator.date_expiry,undefined);
+  assert.equal(accumulator.growth_rate,0.01);
   const vanilla = buildProposal({...base,tradeType:'Vanillas',subTradeType:'Call/Put',option:'Call',timeframeUnit:'Hours',duration:23,expiryEpoch:Math.floor(Date.now()/1000)+23*3600},1,'USD');
   assert.ok(vanilla.date_expiry > Math.floor(Date.now()/1000));
   const multiplier = buildProposal({...base,tradeType:'Multipliers',subTradeType:'Multipliers',option:'Up',takeProfit:2,contractStopLoss:1},1,'USD');
