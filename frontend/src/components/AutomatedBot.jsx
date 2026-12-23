@@ -401,7 +401,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     }))
     const selectedConfig = researchConfigRef.current
     const universe = await rankLiveStrategyUniverse(markets, selectedConfig, {
-      now: Date.now(), maxAgeMs: 5000, minLiveTicks: 1,
+      now: Date.now(), maxAgeMs: 5000, minLiveTicks: 10,
       onMarketDiagnostics: setResearchDiagnostics,
       onResearchCycle: setResearchCycle
     })
@@ -412,10 +412,14 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     setResearchMarketCount(freshMarketCount)
     if (universe[0]) { setBestMarket(universe[0].marketName); setConfluenceScore(universe[0].score) }
     const eligible = universe.filter(item => {
+      const selectedContractProfile = selectedConfig.tradeType === 'Accumulators'
+        || selectedConfig.timeframeUnit === 'Auto'
+        || (item.profile.timeframeUnit === selectedConfig.timeframeUnit
+          && Number(item.profile.duration) === Number(selectedConfig.duration))
       return item.profile.tradeType === selectedConfig.tradeType
-      && item.profile.subTradeType === (selectedConfig.subTradeType || '')
-      && item.qualified === true
-
+        && item.profile.subTradeType === (selectedConfig.subTradeType || '')
+        && selectedContractProfile
+        && item.qualified === true
     })
     latestResearchRef.current = { updatedAt: now, candidates: eligible, marketCount: freshMarketCount }
     return eligible
