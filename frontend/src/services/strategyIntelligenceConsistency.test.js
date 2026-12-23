@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateStrategyEnsemble } from './strategyIntelligence.js';
 
-const makeWindow = (over, under) => Array.from({ length: over + under }, (_, index) =>
+const makeWindow = (over, under) => Array.from({ length: 50 }, (_, index) =>
   index % 10 < over ? 4 + (index % 6) : index % 4
 );
 
