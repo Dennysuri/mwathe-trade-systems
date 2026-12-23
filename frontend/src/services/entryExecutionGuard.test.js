@@ -42,7 +42,7 @@ test('post-loss selection requires a fresh tick on the selected candidate market
   const losing = candidate('1HZ25V');
   recordSettledSetup(guard, losing.signal, 10, false);
   const next = candidate('1HZ50V');
-  const options = { postLossAt: 100, researchUpdatedAt: 101, lastLiveAtBySymbol: { '1HZ50V': 99 } };
+  const options = { postLossAt: 100, researchUpdatedAt: 101, lastLiveAtBySymbol: { '1HZ50V': 99 }, liveTickCountBySymbol: { '1HZ50V': 2 }, postLossTickCountsBySymbol: { '1HZ50V': 0 } };
   assert.equal(selectNextEligibleCandidate([losing, next], guard, options), null);
   assert.equal(selectNextEligibleCandidate([losing, next], guard, {
     ...options, lastLiveAtBySymbol: { '1HZ50V': 102 }
