@@ -22,7 +22,7 @@ test('a winning settlement clears a matching blocked setup', () => {
 
 const candidate = (symbol, option = 'Over') => ({
   symbol,
-  signal: { symbol, tradeType: 'Digits', subTradeType: 'Over/Under', option, barrier: 3, duration: 1, timeframeUnit: 'Ticks' }
+  signal: { symbol, tradeType: 'Digits', subTradeType: 'Over/Under', option, barrier: 3, duration: 1, timeframeUnit: 'Ticks', createdAt: 101 }
 });
 test('skips the exact losing setup and selects the next ranked market', () => {
   const guard = createEntryExecutionGuard();
@@ -53,6 +53,34 @@ test('post-loss selection waits for a newer full research pass', () => {
   const next = candidate('1HZ50V');
   assert.equal(selectNextEligibleCandidate([next], guard, {
     postLossAt: 100, researchUpdatedAt: 100, lastLiveAtBySymbol: { '1HZ50V': 102 }
+  }), null);
+});
+
+
+test('post-loss recovery requires two fresh ticks on the candidate market', () => {
+  const next = candidate('1HZ50V');
+  const base = {
+    postLossAt: 100, researchUpdatedAt: 101,
+    lastLiveAtBySymbol: { '1HZ50V': 102 },
+    postLossTickCountsBySymbol: { '1HZ50V': 20 },
+    minimumPostLossTicks: 2
+  };
+  assert.equal(selectNextEligibleCandidate([next], createEntryExecutionGuard(), {
+    ...base, liveTickCountBySymbol: { '1HZ50V': 21 }
+  }), null);
+  assert.equal(selectNextEligibleCandidate([next], createEntryExecutionGuard(), {
+    ...base, liveTickCountBySymbol: { '1HZ50V': 22 }
+  }), next);
+});
+
+test('post-loss recovery rejects a signal created before the loss', () => {
+  const stale = candidate('1HZ50V');
+  stale.signal.createdAt = 99;
+  assert.equal(selectNextEligibleCandidate([stale], createEntryExecutionGuard(), {
+    postLossAt: 100, researchUpdatedAt: 101,
+    lastLiveAtBySymbol: { '1HZ50V': 102 },
+    liveTickCountBySymbol: { '1HZ50V': 22 },
+    postLossTickCountsBySymbol: { '1HZ50V': 20 }
   }), null);
 });
 
