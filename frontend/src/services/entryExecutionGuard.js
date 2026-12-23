@@ -42,3 +42,28 @@ export function selectNextEligibleCandidate(candidates, guard, {
     return true;
   }) || null;
 }
+
+/**
+ * Select the highest-ranked candidate that is not the exact setup blocked by
+ * the last loss. During post-loss validation, also require a newer full
+ * research pass and a live tick from that candidate's own market.
+ */
+export function selectNextEligibleCandidate(candidates, guard, {
+  postLossAt = 0,
+  researchUpdatedAt = 0,
+  lastLiveAtBySymbol = {}
+} = {}) {
+  if (!Array.isArray(candidates)) return null;
+  const hasFreshResearch = !postLossAt || Number(researchUpdatedAt) > Number(postLossAt);
+  if (!hasFreshResearch) return null;
+  return candidates.find(candidate => {
+    if (!candidate) return false;
+    const signal = {
+      ...(candidate.signal || {}),
+      symbol: candidate.signal?.symbol || candidate.symbol || candidate.signal?.market
+    };
+    if (shouldBlockRepeatedSetup(guard, signal)) return false;
+    if (postLossAt && Number(lastLiveAtBySymbol[candidate.symbol || signal.symbol] || 0) <= Number(postLossAt)) return false;
+    return true;
+  }) || null;
+}
