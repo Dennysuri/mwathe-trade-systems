@@ -30,19 +30,28 @@ test('base stake is restored only when cumulative ideal profit is recovered', ()
   assert.equal(next.stake, 1);
 });
 
-test('recovery sizes beyond the former 3x ceiling and leaves affordability to account risk controls', () => {
-  const ledger = { ...createRecoveryLedger(1), deficit: 5 };
-  const next = nextRecoveryStake(ledger, { baseStake: 1, martingaleFactor: 2, netProfitPerUnit: 0.5 });
+test('configured martingale is the strict progression ceiling', () => {
+  const ledger = { ...createRecoveryLedger(1), deficit: 0.5 };
+  const next = nextRecoveryStake(ledger, { baseStake: 1, currentStake: 1, martingaleFactor: 1.5, netProfitPerUnit: 0.5 });
   assert.equal(next.allowed, true);
-  assert.equal(next.requiredStake, 10);
-  assert.equal(next.stake, 10);
+  assert.equal(next.stake, 1.5);
+  assert.equal(next.maximumStake, 1.5);
 });
 
-test('martingale progression compounds from the current stake after a partial recovery win', () => {
+test('recovery requirement above configured progression is rejected, never used to raise stake', () => {
+  const ledger = { ...createRecoveryLedger(1), deficit: 1 };
+  const next = nextRecoveryStake(ledger, { baseStake: 1, currentStake: 1, martingaleFactor: 1.5, netProfitPerUnit: 0.5 });
+  assert.equal(next.allowed, false);
+  assert.equal(next.stake, null);
+  assert.equal(next.requiredStake, 2);
+  assert.equal(next.maximumStake, 1.5);
+});
+
+test('martingale compounds from the previously executed stake', () => {
   const ledger = { ...createRecoveryLedger(1), deficit: 0.5 };
-  const next = nextRecoveryStake(ledger, { baseStake: 1, currentStake: 2, martingaleFactor: 1.5, netProfitPerUnit: 0.8 });
+  const next = nextRecoveryStake(ledger, { baseStake: 1, currentStake: 1.5, martingaleFactor: 1.5, netProfitPerUnit: 0.25 });
   assert.equal(next.allowed, true);
-  assert.equal(next.stake, 3);
+  assert.equal(next.stake, 2.25);
 });
 
 test('recovery refuses non-positive quoted returns', () => {
