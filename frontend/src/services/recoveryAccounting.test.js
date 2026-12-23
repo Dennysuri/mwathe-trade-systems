@@ -61,6 +61,7 @@ test('recovery refuses non-positive quoted returns', () => {
   assert.equal(next.allowed, false);
 });
 
+// A recovery win is compared with the base-stake ideal for that trade as well.
 test('partial recovery win reduces the deficit and keeps the next capped progression active', () => {
   let ledger = createRecoveryLedger(1);
   ledger = recordRecoveryOutcome(ledger, { profit: -1, baseStakeWinProfit: 0.56 });
