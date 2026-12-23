@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEntryExecutionGuard, recordSettledSetup, shouldBlockRepeatedSetup } from './entryExecutionGuard.js';
+import { createEntryExecutionGuard, recordSettledSetup, shouldBlockRepeatedSetup, selectNextEligibleCandidate } from './entryExecutionGuard.js';
 const setup = { symbol: '1HZ90V', market: 'Volatility 90 (1s) Index', tradeType: 'Digits', subTradeType: 'Over/Under', option: 'Over', duration: 1, timeframeUnit: 'Ticks' };
 test('an unchanged losing setup remains blocked regardless of elapsed live ticks', () => {
   const guard = createEntryExecutionGuard(); recordSettledSetup(guard, setup, 18, false);
@@ -18,4 +18,40 @@ test('a winning settlement clears a matching blocked setup', () => {
   const guard = createEntryExecutionGuard(); recordSettledSetup(guard, setup, 18, false);
   recordSettledSetup(guard, setup, 19, true);
   assert.equal(shouldBlockRepeatedSetup(guard, setup, 19), false);
+});
+
+const candidate = (symbol, option = 'Over') => ({
+  symbol,
+  signal: { symbol, tradeType: 'Digits', subTradeType: 'Over/Under', option, barrier: 3, duration: 1, timeframeUnit: 'Ticks' }
+});
+test('skips the exact losing setup and selects the next ranked market', () => {
+  const guard = createEntryExecutionGuard();
+  const losing = candidate('1HZ25V');
+  recordSettledSetup(guard, losing.signal, 10, false);
+  const next = candidate('1HZ50V');
+  assert.equal(selectNextEligibleCandidate([losing, next], guard), next);
+});
+test('returns no candidate when every candidate is the blocked losing setup', () => {
+  const guard = createEntryExecutionGuard();
+  const losing = candidate('1HZ25V');
+  recordSettledSetup(guard, losing.signal, 10, false);
+  assert.equal(selectNextEligibleCandidate([losing], guard), null);
+});
+test('post-loss selection requires a fresh tick on the selected candidate market', () => {
+  const guard = createEntryExecutionGuard();
+  const losing = candidate('1HZ25V');
+  recordSettledSetup(guard, losing.signal, 10, false);
+  const next = candidate('1HZ50V');
+  const options = { postLossAt: 100, researchUpdatedAt: 101, lastLiveAtBySymbol: { '1HZ50V': 99 } };
+  assert.equal(selectNextEligibleCandidate([losing, next], guard, options), null);
+  assert.equal(selectNextEligibleCandidate([losing, next], guard, {
+    ...options, lastLiveAtBySymbol: { '1HZ50V': 102 }
+  }), next);
+});
+test('post-loss selection waits for a newer full research pass', () => {
+  const guard = createEntryExecutionGuard();
+  const next = candidate('1HZ50V');
+  assert.equal(selectNextEligibleCandidate([next], guard, {
+    postLossAt: 100, researchUpdatedAt: 100, lastLiveAtBySymbol: { '1HZ50V': 102 }
+  }), null);
 });
