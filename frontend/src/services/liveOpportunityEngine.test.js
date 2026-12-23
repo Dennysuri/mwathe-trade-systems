@@ -15,7 +15,6 @@ test('preloaded history plus a short fresh live window can start analysis withou
     onMarketEvaluation: result => diagnostics.push(result)
   });
   assert.notEqual(diagnostics[0]?.status, 'WAITING_FOR_LIVE_VALIDATION');
-  assert.notEqual(diagnostics[0]?.status, 'WAITING_FOR_LIVE_VALIDATION');
   assert.notEqual(diagnostics[0]?.status, 'INSUFFICIENT_LIVE_TICKS');
   assert.ok(['QUALIFIED_CANDIDATE', 'WATCH_CANDIDATE', 'ANALYSED_NO_SIGNAL'].includes(diagnostics[0]?.status));
   assert.ok(Array.isArray(ranked));
@@ -47,4 +46,22 @@ test('reports per-market research status for missing first live tick and stale f
   assert.equal(diagnostics.find(row => row.symbol === 'R_10')?.status, 'WAITING_FOR_FIRST_LIVE_TICK');
   assert.equal(diagnostics.find(row => row.symbol === 'R_25')?.status, 'STALE_FEED');
   assert.ok(diagnostics.every(row => row.evaluationCompletedAt >= row.evaluationStartedAt));
+});
+
+
+test('one fresh tick is not enough to authorize a market candidate', async () => {
+  const diagnostics = [];
+  const ranked = await rankLiveMarketOpportunities([{
+    symbol: 'R_10',
+    prices: Array.from({ length: 250 }, (_, index) => 100 + index / 100),
+    livePrices: [102.51],
+    liveTicks: 1,
+    lastLiveAt: 10000
+  }], { tradeType: 'Digits', subTradeType: 'Over/Under', option: 'Over', predictedDigit: 3, duration: 1, timeframeUnit: 'Ticks' }, {
+    now: 10000,
+    onMarketEvaluation: result => diagnostics.push(result)
+  });
+  assert.deepEqual(ranked, []);
+  assert.equal(diagnostics[0]?.status, 'WAITING_FOR_LIVE_VALIDATION');
+  assert.equal(diagnostics[0]?.requiredLiveTicks, 10);
 });
