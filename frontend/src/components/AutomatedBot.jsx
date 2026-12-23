@@ -610,7 +610,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         // Keep the post-loss gate active through research, quote and final checks.
         // Clear it only after Deriv confirms that a new contract was purchased.
         postLossValidationAtRef.current = 0
-     postLossLiveTickCountsRef.current = {}
         postLossLiveTickCountsRef.current = {}
         addLog(`Trade opened: ${signal.market} — ${signal.option} — ${requestedStake.toFixed(2)}.`)
         
@@ -688,6 +687,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     lastProposalAtRef.current = 0
     proposalBackoffMsRef.current = 3000
     postLossValidationAtRef.current = 0
+    postLossLiveTickCountsRef.current = {}
     rejectedCandidatesRef.current = { researchUpdatedAt: 0, keys: new Set() }
     lastCalibrationNoticeRef.current = ''
     balanceWaitLoggedRef.current = false
