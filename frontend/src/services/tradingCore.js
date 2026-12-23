@@ -59,7 +59,7 @@ export function buildProposal(signal, stake, currency='USD') {
     // analyzed strike when present; otherwise use the documented at-the-money
     // strike, not an empty value or a two-barrier payload.
     const rawStrike = String(signal.barrier ?? '').trim() || '+0.00';
-    if (!/^[+-]?(?:\\d+\\.?\\d*|\\.\\d+)$/.test(rawStrike)) {
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(rawStrike)) {
       throw new Error('Vanilla options require one numeric strike barrier. No trade was sent.');
     }
     request.barrier = rawStrike.startsWith('+') || rawStrike.startsWith('-') ? rawStrike : `+${rawStrike}`;
