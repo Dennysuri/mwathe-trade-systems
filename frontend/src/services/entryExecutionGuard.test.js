@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createEntryExecutionGuard, recordSettledSetup, shouldBlockRepeatedSetup, selectNextEligibleCandidate } from './entryExecutionGuard.js';
+import { createEntryExecutionGuard, recordSettledSetup, shouldBlockRepeatedSetup, selectNextEligibleCandidate, candidateExecutionKey } from './entryExecutionGuard.js';
 const setup = { symbol: '1HZ90V', market: 'Volatility 90 (1s) Index', tradeType: 'Digits', subTradeType: 'Over/Under', option: 'Over', duration: 1, timeframeUnit: 'Ticks' };
 test('an unchanged losing setup remains blocked regardless of elapsed live ticks', () => {
   const guard = createEntryExecutionGuard(); recordSettledSetup(guard, setup, 18, false);
@@ -54,4 +54,11 @@ test('post-loss selection waits for a newer full research pass', () => {
   assert.equal(selectNextEligibleCandidate([next], guard, {
     postLossAt: 100, researchUpdatedAt: 100, lastLiveAtBySymbol: { '1HZ50V': 102 }
   }), null);
+});
+
+test('candidate execution key distinguishes market and contract setup for same-scan retries', () => {
+  const first = candidate('1HZ25V', 'Over');
+  const second = candidate('1HZ50V', 'Over');
+  const excluded = new Set([candidateExecutionKey(first)]);
+  assert.equal(selectNextEligibleCandidate([first, second], createEntryExecutionGuard(), { excludedCandidateKeys: excluded }), second);
 });
