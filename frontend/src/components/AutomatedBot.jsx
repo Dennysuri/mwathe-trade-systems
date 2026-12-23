@@ -13,6 +13,7 @@ import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { createEntryExecutionGuard, recordSettledSetup, selectNextEligibleCandidate, candidateExecutionKey } from '../services/entryExecutionGuard'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
+import { hasPostLossMarketConsensus } from '../services/postLossConsensus'
 
 const copyLogFeed = async (entries) => {
   const value = (entries || []).join('\n');
@@ -474,7 +475,14 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         if (rejectedCandidatesRef.current.researchUpdatedAt !== researchSnapshot.updatedAt) {
           rejectedCandidatesRef.current = { researchUpdatedAt: researchSnapshot.updatedAt, keys: new Set() }
         }
-        const currentTarget = selectNextEligibleCandidate(refreshedQueue, entryGuardRef.current, {
+        const lossStreak = consecutiveLossesRef.current
+        // After a loss, require independent markets to agree on the same exact
+        // contract direction. The confirmation requirement rises with the
+        // consecutive-loss streak; it is not a probability or score threshold.
+        const postLossQueue = postLossValidationAtRef.current
+          ? refreshedQueue.filter(candidate => hasPostLossMarketConsensus(candidate, refreshedQueue, lossStreak))
+          : refreshedQueue
+        const currentTarget = selectNextEligibleCandidate(postLossQueue, entryGuardRef.current, {
           postLossAt: postLossValidationAtRef.current,
           researchUpdatedAt: researchSnapshot.updatedAt,
           lastLiveAtBySymbol: lastLiveAtRef.current,
