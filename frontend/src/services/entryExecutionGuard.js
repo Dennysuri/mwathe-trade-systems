@@ -13,7 +13,15 @@ export function recordSettledSetup(guard, signal, liveTickCount, isWin) {
 }
 export function candidateExecutionKey(candidate) {
   const signal = candidate?.signal || candidate || {};
-  return [candidate?.symbol || signal.symbol || signal.market || '', signal.tradeType || '', signal.subTradeType || '', signal.option || '', signal.barrier ?? signal.predictedDigit ?? '', signal.duration ?? '', signal.timeframeUnit || ''].join('|');
+  return [
+    candidate?.symbol || signal.symbol || signal.market || '',
+    signal.tradeType || candidate.tradeType || '',
+    signal.subTradeType || candidate.subTradeType || '',
+    signal.option || candidate.option || '',
+    signal.barrier ?? signal.predictedDigit ?? candidate.barrier ?? candidate.predictedDigit ?? '',
+    signal.duration ?? candidate.duration ?? '',
+    signal.timeframeUnit || candidate.timeframeUnit || ''
+  ].join('|');
 }
 
 export function shouldBlockRepeatedSetup(guard, signal) {
