@@ -60,34 +60,110 @@ export default function TradingPage() {
     return 'real'
   }
 
-  const connectToAccount = async (accId, token) => {
-    if (!accId) return
+  const connectionRef = useRef({ generation: 0, retryTimer: null, heartbeatTimer: null, watchdogTimer: null, attempts: 0, token: null, accountId: null, stopped: false })
+
+  const closeAccountSocket = () => {
+    const state = connectionRef.current
+    if (state.retryTimer) clearTimeout(state.retryTimer)
+    if (state.heartbeatTimer) clearInterval(state.heartbeatTimer)
+    if (state.watchdogTimer) clearInterval(state.watchdogTimer)
+    state.retryTimer = null
+    state.heartbeatTimer = null
+    state.watchdogTimer = null
+    const socket = accountSocketRef.current
+    accountSocketRef.current = null
+    if (socket) {
+      socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null
+      try { socket.close() } catch {}
+    }
+  }
+
+  const connectToAccount = async (accId, token, options = {}) => {
+    if (!accId || !token) return
+    const state = connectionRef.current
+    if (!options.reconnect) {
+      closeAccountSocket()
+      state.generation += 1
+      state.attempts = 0
+      state.stopped = false
+      state.accountId = accId
+      state.token = token
+    }
+    const generation = state.generation
+    if (state.stopped || state.accountId !== accId) return
+    setIsConnected(false)
     try {
+      // OTP URLs are short-lived; request a fresh one for every connection attempt.
       const response = await fetch(`https://api.derivws.com/trading/v1/options/accounts/${accId}/otp`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
       })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      if (generation !== state.generation || state.stopped) return
+      if (response.status === 401 || response.status === 403) {
+        state.stopped = true
+        console.error('Deriv session authorization expired or was revoked. Reconnect the account.')
+        return
+      }
+      if (!response.ok) throw new Error(`OTP request failed (HTTP ${response.status})`)
       const data = await response.json()
       const wsUrl = data.data?.url
-      if (!wsUrl) throw new Error('No WebSocket URL')
+      if (!wsUrl) throw new Error('Deriv did not return a WebSocket URL')
 
       const websocket = new WebSocket(wsUrl)
       accountSocketRef.current = websocket
-      websocket.onopen = () => websocket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }))
+      let lastMessageAt = Date.now()
+      websocket.onopen = () => {
+        if (generation !== state.generation || accountSocketRef.current !== websocket) { websocket.close(); return }
+        state.attempts = 0
+        lastMessageAt = Date.now()
+        websocket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }))
+        state.heartbeatTimer = setInterval(() => {
+          if (websocket.readyState === WebSocket.OPEN) websocket.send(JSON.stringify({ ping: 1 }))
+        }, 25000)
+        state.watchdogTimer = setInterval(() => {
+          if (Date.now() - lastMessageAt > 55000 && websocket.readyState === WebSocket.OPEN) websocket.close()
+        }, 10000)
+      }
       websocket.onmessage = (event) => {
+        if (generation !== state.generation || accountSocketRef.current !== websocket) return
+        lastMessageAt = Date.now()
         try {
           const msg = JSON.parse(event.data)
-          if (msg.msg_type === 'balance') {
-            setBalance(parseFloat(msg.balance.balance))
-            setCurrency(msg.balance.currency)
+          if (msg.error) {
+            console.error('Deriv account socket error:', msg.error.message || msg.error.code)
+            if (msg.error.code === 'InvalidToken' || msg.error.code === 'AuthorizationRequired') state.stopped = true
+            websocket.close()
+            return
+          }
+          if (msg.msg_type === 'balance' && msg.balance) {
+            setBalance(Number(msg.balance.balance))
+            setCurrency(msg.balance.currency || 'USD')
             setIsConnected(true)
           }
-        } catch (e) { console.error('Parse error:', e) }
+        } catch (e) { console.error('Deriv account message parse error:', e) }
       }
-      websocket.onerror = () => setIsConnected(false)
-      websocket.onclose = () => setIsConnected(false)
-    } catch (error) { console.error('Connection error:', error) }
+      websocket.onerror = () => {
+        if (generation === state.generation && accountSocketRef.current === websocket) setIsConnected(false)
+      }
+      websocket.onclose = () => {
+        if (generation !== state.generation || accountSocketRef.current !== websocket) return
+        accountSocketRef.current = null
+        if (state.heartbeatTimer) clearInterval(state.heartbeatTimer)
+        if (state.watchdogTimer) clearInterval(state.watchdogTimer)
+        state.heartbeatTimer = state.watchdogTimer = null
+        setIsConnected(false)
+        if (state.stopped) return
+        state.attempts += 1
+        const delay = Math.min(30000, 1000 * (2 ** Math.min(state.attempts - 1, 5)))
+        state.retryTimer = setTimeout(() => connectToAccount(accId, state.token, { reconnect: true }), delay)
+      }
+    } catch (error) {
+      if (generation !== state.generation || state.stopped) return
+      console.error('Deriv account connection attempt failed:', error.message)
+      state.attempts += 1
+      const delay = Math.min(30000, 1000 * (2 ** Math.min(state.attempts - 1, 5)))
+      state.retryTimer = setTimeout(() => connectToAccount(accId, state.token, { reconnect: true }), delay)
+    }
   }
 
   useEffect(() => {
@@ -108,8 +184,10 @@ export default function TradingPage() {
             return { ...acc, id: accId, type: getAccountTypeFromId(accId) }
           })
           setAccounts(processedAccounts)
-          const defaultAcc = processedAccounts[0]
+          const savedAccountId = localStorage.getItem('deriv_selected_account_id')
+          const defaultAcc = processedAccounts.find(acc => acc.id === savedAccountId) || processedAccounts[0]
           setAccountId(defaultAcc.id)
+          localStorage.setItem('deriv_selected_account_id', defaultAcc.id)
           setAccountType(defaultAcc.type)
           setCurrency(defaultAcc.currency || 'USD')
           connectToAccount(defaultAcc.id, token)
@@ -125,6 +203,7 @@ export default function TradingPage() {
     const targetAccount = accounts.find(acc => acc.type === targetType)
     if (targetAccount) {
       setAccountId(targetAccount.id)
+      localStorage.setItem('deriv_selected_account_id', targetAccount.id)
       setAccountType(targetAccount.type)
       connectToAccount(targetAccount.id, localStorage.getItem('deriv_access_token'))
     }
@@ -133,9 +212,28 @@ export default function TradingPage() {
   const handleSignalGenerated = (signal) => { setSignals(prev => prev.some(item => item.id === signal.id) ? prev : [signal, ...prev].slice(0, 100)) }
   const handleResetSignals = () => { setSignals([]) }
   const handleBalanceUpdate = (newBalance) => { setBalance(newBalance) }
-  const handleDisconnect = () => { if (accountSocketRef.current) { accountSocketRef.current.close(); accountSocketRef.current = null }; localStorage.removeItem('deriv_access_token'); setIsConnected(false); setAccountId(''); setAccounts([]); navigate('/navigation') }
+  const handleDisconnect = () => { connectionRef.current.stopped = true; connectionRef.current.generation += 1; closeAccountSocket(); localStorage.removeItem('deriv_access_token'); localStorage.removeItem('deriv_selected_account_id'); setIsConnected(false); setAccountId(''); setAccounts([]); navigate('/navigation') }
 
-  useEffect(() => { return () => { if (intervalRef.current) clearInterval(intervalRef.current) } }, [])
+  useEffect(() => {
+    const reconnectOnReturn = () => {
+      const state = connectionRef.current
+      if (!state.stopped && state.accountId && state.token && (!accountSocketRef.current || accountSocketRef.current.readyState === WebSocket.CLOSED)) {
+        if (state.retryTimer) clearTimeout(state.retryTimer)
+        state.retryTimer = null
+        connectToAccount(state.accountId, state.token, { reconnect: true })
+      }
+    }
+    window.addEventListener('online', reconnectOnReturn)
+    document.addEventListener('visibilitychange', reconnectOnReturn)
+    return () => {
+      window.removeEventListener('online', reconnectOnReturn)
+      document.removeEventListener('visibilitychange', reconnectOnReturn)
+      connectionRef.current.stopped = true
+      connectionRef.current.generation += 1
+      closeAccountSocket()
+      if (intervalRef.current) clearInterval(intervalRef.current)
+    }
+  }, [])
   const token = localStorage.getItem('deriv_access_token')
 
   const renderSection = () => {
