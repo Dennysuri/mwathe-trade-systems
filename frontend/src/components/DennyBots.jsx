@@ -3,6 +3,7 @@ import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, Act
 import { buildProposal, isFreshSignal, boundedNextStake, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getContractPerformance } from '../services/contractOutcomeIntelligence'
+import { recordTradeResult } from '../services/tradeHistory'
 import { evaluateAutoExit } from '../services/autoExitManager'
 import { selectAccumulatorPlan } from '../services/accumulatorIntelligence'
 import { resolveAutoContractTiming } from '../services/autoTimeframe'
@@ -86,7 +87,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const [isRunning, setIsRunning] = useState(false)
   const [activeContractId, setActiveContractId] = useState(null)
   const [validationError, setValidationError] = useState('')
-  const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:denny-bots-logs:v1') || 'null') || ['System initialized.'] } catch { return ['System initialized.'] } })
+  const [logs, setLogs] = useState(['System initialized.'])
   const [currentPL, setCurrentPL] = useState(0.00)
   const [totalTrades, setTotalTrades] = useState(0)
   const [wins, setWins] = useState(0)
@@ -121,7 +122,6 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
     setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-2000))
   }
 
-  useEffect(() => { try { localStorage.setItem('mwathe:denny-bots-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) requestAnimationFrame(() => { if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }) }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
@@ -397,6 +397,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
 
         const profit = parseFloat(contractResult.profit || 0)
         const isWin = profit > 0
+        recordTradeResult({ bot: 'Denny Bots', accountId, contractId: contractResult.contract_id, market: executionSignal?.market || selectedMarket, contractType: executionSignal?.tradeType || tradeType, option: executionSignal?.option || independentOption, stake: currentStakeRef.current, profit, currency })
         const performance = recordContractOutcome(executionSignal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Denny Bots' })
         if (performance) addLog(`Thamira history: ${performance.trades} settled for this exact setup; win rate ${performance.winRate === null ? 'n/a' : (performance.winRate * 100).toFixed(1) + '%'}.`)
         totalTradesRef.current += 1
