@@ -74,6 +74,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const lastProposalAtRef = useRef(0)
   const proposalBackoffMsRef = useRef(3000)
   const postLossValidationAtRef = useRef(0)
+  const postLossLiveTickCountsRef = useRef({})
   const lastResearchNoticeRef = useRef('')
   const lastCalibrationNoticeRef = useRef('')
   const balanceWaitLoggedRef = useRef(false)
@@ -477,6 +478,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           postLossAt: postLossValidationAtRef.current,
           researchUpdatedAt: researchSnapshot.updatedAt,
           lastLiveAtBySymbol: lastLiveAtRef.current,
+          liveTickCountBySymbol: liveTickCountRef.current,
+          postLossTickCountsBySymbol: postLossLiveTickCountsRef.current,
+          minimumPostLossTicks: 2,
           excludedCandidateKeys: rejectedCandidatesRef.current.keys
         })
         if (!currentTarget) {
@@ -492,7 +496,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           continue
         }
         hasLoggedScanningRef.current = false
-        if (postLossValidationAtRef.current) postLossValidationAtRef.current = 0
         const signal = {
           ...currentTarget.signal,
           setupScore: currentTarget.score,
@@ -604,6 +607,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         if (!entryCheck.valid) { rejectedCandidatesRef.current.keys.add(candidateExecutionKey(currentTarget)); continue }
         
         const buyRes = await wsRequest({ buy: proposalRes.proposal.id, price: proposalRes.proposal.ask_price })
+        // Keep the post-loss gate active through research, quote and final checks.
+        // Clear it only after Deriv confirms that a new contract was purchased.
+        postLossValidationAtRef.current = 0
+        postLossLiveTickCountsRef.current = {}
         addLog(`Trade opened: ${signal.market} — ${signal.option} — ${requestedStake.toFixed(2)}.`)
         
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
@@ -625,6 +632,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           consecutiveLossesRef.current++
           recordSettledSetup(entryGuardRef.current, signal, settledLiveTickCount, false)
           postLossValidationAtRef.current = Date.now()
+          postLossLiveTickCountsRef.current = { ...liveTickCountRef.current }
         }
         // A broker-confirmed settlement must be visible before evaluating the next stake.
         setTotalTrades(totalTradesRef.current)
@@ -679,6 +687,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     lastProposalAtRef.current = 0
     proposalBackoffMsRef.current = 3000
     postLossValidationAtRef.current = 0
+    postLossLiveTickCountsRef.current = {}
     rejectedCandidatesRef.current = { researchUpdatedAt: 0, keys: new Set() }
     lastCalibrationNoticeRef.current = ''
     balanceWaitLoggedRef.current = false
