@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Menu, X, BarChart3, Signal, Bot, Cpu, Settings, Zap } from 'lucide-react'
 import AnalysisTool from '../components/AnalysisTool'
@@ -18,6 +19,7 @@ const menuItems = [
 ]
 
 export default function TradingPage() {
+  const navigate = useNavigate()
   useEffect(() => {
     // Execution feeds belong to the current browser session only. Settled trade
     // results live separately in mwathe:trade-history:v1 and are not cleared here.
@@ -120,6 +122,7 @@ export default function TradingPage() {
   const handleSignalGenerated = (signal) => { setSignals(prev => prev.some(item => item.id === signal.id) ? prev : [signal, ...prev].slice(0, 100)) }
   const handleResetSignals = () => { setSignals([]) }
   const handleBalanceUpdate = (newBalance) => { setBalance(newBalance) }
+  const handleDisconnect = () => { localStorage.removeItem('deriv_access_token'); setIsConnected(false); setAccountId(''); setAccounts([]); navigate('/navigation') }
 
   useEffect(() => { return () => { if (intervalRef.current) clearInterval(intervalRef.current) } }, [])
   const token = localStorage.getItem('deriv_access_token')
@@ -131,7 +134,7 @@ export default function TradingPage() {
       case 'denny': return null
       case 'automated': return null
       case 'autod': return null
-      case 'settings': return <AppSettings />
+      case 'settings': return <AppSettings accountId={accountId} accountType={accountType} currency={currency} balance={balance} isConnected={isConnected} onDisconnect={handleDisconnect} />
       default: return null
     }
   }
