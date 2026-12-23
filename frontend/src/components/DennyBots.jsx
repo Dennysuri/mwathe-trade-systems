@@ -416,9 +416,11 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
           lossesRef.current += 1
           consecutiveLossesRef.current += 1
           const martingale = parseFloat(martingaleFactor) || 1.5
-          currentStakeRef.current = boundedNextStake(stake, currentStakeRef.current, martingale, consecutiveLossesRef.current, 3)
-          addLog(`❌ LOST -${Math.abs(profit).toFixed(2)} | Next recovery stake: ${currentStakeRef.current.toFixed(2)} (${martingale.toFixed(2)}x configured, maximum 3x base)`)
-          if (consecutiveLossesRef.current >= 2) addLog('⚠️ Loss streak: recovery remains active; entries remain subject to session stop-loss and the 3x stake cap.')
+          currentStakeRef.current = consecutiveLossesRef.current >= 2
+            ? roundStake(parseFloat(stake))
+            : boundedNextStake(stake, currentStakeRef.current, Math.min(martingale, 1.25), consecutiveLossesRef.current)
+          addLog(`❌ LOST -${profit.toFixed(2)} | Conservative recovery stake: ${currentStakeRef.current.toFixed(2)}`)
+          if (consecutiveLossesRef.current >= 2) addLog('⚠️ Loss streak: entering bounded recovery assessment. New entries remain subject to session stop-loss and 3x stake cap.')
         }
 
         setTotalTrades(totalTradesRef.current)
