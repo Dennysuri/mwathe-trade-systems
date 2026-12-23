@@ -11,6 +11,7 @@ import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome }
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateAutoExit } from '../services/autoExitManager'
+import { createEntryExecutionGuard, recordSettledSetup, shouldBlockRepeatedSetup } from '../services/entryExecutionGuard'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
@@ -69,6 +70,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const hasLoggedScanningRef = useRef(false); const reconnectAttemptsRef = useRef(0); const lastSocketActivityRef = useRef(0)
   const pingIntervalRef = useRef(null)
   const consecutiveLossesRef = useRef(0)
+  const entryGuardRef = useRef(createEntryExecutionGuard())
+  const lastProposalAtRef = useRef(0)
+  const proposalBackoffMsRef = useRef(3000)
   const lastResearchNoticeRef = useRef('')
   const lastCalibrationNoticeRef = useRef('')
   const balanceWaitLoggedRef = useRef(false)
@@ -447,7 +451,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const runTradeCycle = async () => {
     if (!historyLoadedRef.current && !historyLoadInFlightRef.current) void loadAllHistory()
 
-    while (isRunningRef.current) {
+    tradeLoop: while (isRunningRef.current) {
       try {
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { await new Promise(r => setTimeout(r, 3000)); continue }
         
@@ -474,6 +478,11 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           setupScore: currentTarget.score,
           growthRate: 0.01, multiplier: 100, takeProfit: Math.max(0.01, (parseFloat(targetProfit) || 0) - sessionPLRef.current), contractStopLoss: Math.max(0.01, (parseFloat(stopLoss) || 0) + sessionPLRef.current)
         }
+        const liveTicksAtSelection = liveTickCountRef.current[currentTarget.symbol] || 0
+        if (shouldBlockRepeatedSetup(entryGuardRef.current, signal, liveTicksAtSelection)) {
+          await new Promise(resolve => setTimeout(resolve, 500))
+          continue
+        }
         // Loss history is tracked for diagnostics, but setup score is not a
         // calibrated probability and must not impose arbitrary entry delays.
         const adaptiveGate = getAdaptiveStrategyStatus(signal, Date.now())
@@ -497,6 +506,14 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         let quoteRecovery = null
         let quoteConverged = false
         for (let quoteAttempt = 0; quoteAttempt < 3; quoteAttempt++) {
+          const proposalWait = Math.max(0, 1100 - (Date.now() - lastProposalAtRef.current))
+          if (proposalWait) await new Promise(resolve => setTimeout(resolve, proposalWait))
+          const proposalFreshness = validateLiveOpportunity(signal, {
+            prices: liveTickDataRef.current[currentTarget.symbol] || [],
+            lastLiveAt: lastLiveAtRef.current[currentTarget.symbol] || 0
+          }, { now: Date.now(), maxSignalAgeMs: 1500 })
+          if (!proposalFreshness.valid) break
+          lastProposalAtRef.current = Date.now()
           proposalRes = await wsRequest(buildProposal(signal, requestedStake))
           if (!isRunningRef.current) break
           const quoteAsk = Number(proposalRes.proposal?.ask_price)
@@ -568,12 +585,16 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         
         totalTradesRef.current += 1
         sessionPLRef.current += profit
+        const settledLiveTickCount = liveTickCountRef.current[currentTarget.symbol] || liveTicksAtSelection
         if (isWin) {
           winsRef.current += 1
           consecutiveLossesRef.current = 0
+          recordSettledSetup(entryGuardRef.current, signal, settledLiveTickCount, true)
         } else {
           lossesRef.current += 1
           consecutiveLossesRef.current++
+          recordSettledSetup(entryGuardRef.current, signal, settledLiveTickCount, false)
+          addLog('Loss protection: the same market/contract/direction now requires 3 fresh live ticks before re-entry.')
         }
         // A broker-confirmed settlement must be visible before evaluating the next stake.
         setTotalTrades(totalTradesRef.current)
@@ -601,7 +622,20 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         if (sessionPLRef.current >= parseFloat(targetProfit)) { addLog(`Profit target reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         if (sessionPLRef.current <= -parseFloat(stopLoss)) { addLog(`Configured loss limit reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         await new Promise(r => setTimeout(r, 250))
-      } catch (error) { if (!isRunningRef.current) break; addLog('Trading cycle error; retrying after a pause.'); await new Promise(r => setTimeout(r, 2000)) }
+      } catch (error) {
+        if (!isRunningRef.current) break
+        const message = String(error?.message || error || '')
+        if (/rate.?limit|too many requests|proposal.*limit/i.test(message)) {
+          const waitMs = Math.min(30000, Math.max(3000, proposalBackoffMsRef.current))
+          proposalBackoffMsRef.current = Math.min(30000, waitMs * 2)
+          addLog('Deriv proposal rate limit; pausing new quotes for ' + (waitMs / 1000).toFixed(0) + 's and refreshing the market signal.')
+          await new Promise(resolve => setTimeout(resolve, waitMs))
+          continue tradeLoop
+        }
+        proposalBackoffMsRef.current = 3000
+        addLog('Trading cycle error; retrying after a pause.')
+        await new Promise(r => setTimeout(r, 2000))
+      }
     }
     researchInFlightRef.current = false
   }
@@ -613,6 +647,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     isRunningRef.current = true; setIsRunning(true); sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0
     currentStakeRef.current = parseFloat(stake); recoveryLedgerRef.current = createRecoveryLedger(parseFloat(stake) || 1); hasLoggedScanningRef.current = false; reconnectAttemptsRef.current = 0
     consecutiveLossesRef.current = 0
+    entryGuardRef.current = createEntryExecutionGuard()
+    lastProposalAtRef.current = 0
+    proposalBackoffMsRef.current = 3000
     lastCalibrationNoticeRef.current = ''
     balanceWaitLoggedRef.current = false
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConfluenceScore(0)
