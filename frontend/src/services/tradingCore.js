@@ -46,7 +46,10 @@ export function buildProposal(signal, stake, currency='USD') {
   }
   if (intent.barrier==='') throw new Error('This contract requires an explicit barrier; no trade was sent.');
   if (signal.tradeType==='Accumulators') {
-    request.duration=Number(signal.duration || 10); request.duration_unit='t';
+    // ACCU contracts are not fixed-duration contracts. Deriv determines their
+    // lifetime from price remaining inside the accumulator range; sending
+    // duration/date_expiry causes InvalidExpiry. Keep only ACCU-supported fields.
+    delete request.duration; delete request.duration_unit; delete request.date_expiry;
     const takeProfit=Number(signal.takeProfit), stopLoss=Number(signal.contractStopLoss);
     if (takeProfit > 0 && stopLoss > 0) request.limit_order={take_profit:takeProfit,stop_loss:stopLoss};
   } else if (signal.tradeType==='Multipliers') {
