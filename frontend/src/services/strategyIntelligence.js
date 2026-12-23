@@ -75,7 +75,11 @@ function digitStrategies(prices, config) {
   const stability = opts.map(option => {
     const recentObserved = recentDigits.filter(d => eventMatches(d, option)).length / Math.max(1, recentDigits.length);
     const olderObserved = olderDigits.filter(d => eventMatches(d, option)).length / Math.max(1, olderDigits.length);
-    return { option, recentObserved, olderObserved, drift: Math.abs(recentObserved - olderObserved) };
+    const baseline = base(option);
+    return { option, recentObserved, olderObserved, baseline,
+      recentSupportsBaseline: recentDigits.length > 0 && recentObserved > baseline,
+      olderSupportsBaseline: olderDigits.length > 0 && olderObserved > baseline,
+      drift: Math.abs(recentObserved - olderObserved) };
   });
   return [
     result('Observed frequency / Wilson confidence interval', 'digit-distribution', digits.length,
@@ -166,13 +170,18 @@ function rankOpportunity(strategies, config) {
     if (!best) return null;
     const conservativeEdge = Number(best.lower) - Number(best.baseline);
     const stabilityDrift = Number(stability?.drift || 0);
+    // A full-sample edge is not enough: the same selected outcome must also
+    // outperform its contract baseline in both existing 50-observation windows.
+    // This is a consistency check, not a probability estimate or a new score cutoff.
+    const consistentAcrossWindows = Boolean(stability?.recentSupportsBaseline && stability?.olderSupportsBaseline);
     // Rank on the conservative Wilson lower bound, not the noisy point estimate.
     // Conditional transitions remain diagnostics until independently validated.
     const score = clamp(50 + Math.max(0, conservativeEdge) * 240 - stabilityDrift * 80, 0, 94);
-    return { option: best.option, score: Math.round(score),
+    return { option: best.option, score: Math.round(score), consistentAcrossWindows,
       supportingFamilies: [digit.family, 'digit-drift', ...(conditional?.observations >= 30 ? ['digit-transition'] : [])],
       evidence: { observedRate: best.observed, lowerBound: best.lower, baseline: best.baseline,
-        conservativeEdge, stabilityDrift, sampleSize: digit.sampleSize,
+        conservativeEdge, stabilityDrift, consistentAcrossWindows, recentObserved: stability?.recentObserved,
+        olderObserved: stability?.olderObserved, sampleSize: digit.sampleSize,
         conditionalObservations: conditional?.observations || 0 },
       note: 'Relative live-window ranking using a Wilson lower bound and distribution-drift penalty; not a calibrated win probability.' };
   }
@@ -233,8 +242,9 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
   const hasDigitStrategies = strategies.some(strategy => strategy.family === 'digit-distribution');
   const digitEvidenceBacked = !hasDigitStrategies || (Number(candidate?.evidence?.sampleSize) >= 200
     && Number(candidate?.evidence?.conservativeEdge) > 0);
+  const digitConsistencyBacked = !hasDigitStrategies || candidate?.consistentAcrossWindows === true;
   const promising = Boolean(candidate && candidate.option !== 'Both' && candidate.score >= 50
-    && digitEvidenceBacked && !historicallyWeak);
+    && digitEvidenceBacked && digitConsistencyBacked && !historicallyWeak);
   return {
     ready: true, tradable: false, sampleSize: clean.length, strategies, historicalPerformance,
     candidate: promising ? candidate : null,
