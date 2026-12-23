@@ -74,6 +74,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const balanceWaitLoggedRef = useRef(false)
   const shouldAutoScrollRef = useRef(true)
   const accountBalanceRef = useRef(null)
+  const balanceAccountIdRef = useRef(accountId)
+  const connectionGenerationRef = useRef(0)
   // Research runs on its own cadence and never waits for contract settlement.
   const latestResearchRef = useRef({ updatedAt: 0, candidates: [], marketCount: 0 })
   const researchInFlightRef = useRef(false)
@@ -102,6 +104,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
 
   useEffect(() => {
     if (!token || !accountId) return
+    const generation = ++connectionGenerationRef.current
+    balanceAccountIdRef.current = accountId
+    accountBalanceRef.current = null
+    setAccountBalance(null)
     connectionActiveRef.current = true
     connectionAttemptRef.current = false
 
@@ -117,7 +123,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' }
         })
         const data = await response.json()
-        if (!connectionActiveRef.current) return
+        if (!connectionActiveRef.current || generation !== connectionGenerationRef.current) return
         if (!data.data?.url) throw new Error('No WebSocket URL')
         // Another visibility/reconnect event may have established the socket
         // while the OTP request was in flight. Never replace a live socket.
@@ -148,7 +154,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           }, 20000)
         }
         ws.onmessage = (event) => {
-          if (wsRef.current !== ws) return
+          if (wsRef.current !== ws || generation !== connectionGenerationRef.current || balanceAccountIdRef.current !== accountId) return
           lastSocketActivityRef.current = Date.now()
           try {
             const msg = JSON.parse(event.data)
@@ -246,6 +252,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     connectWS()
     return () => {
       connectionActiveRef.current = false
+      if (connectionGenerationRef.current === generation) connectionGenerationRef.current += 1
       connectionAttemptRef.current = false
       if (wsRef.current) wsRef.current.close()
       if (pingIntervalRef.current) { clearInterval(pingIntervalRef.current); pingIntervalRef.current = null }
@@ -600,7 +607,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   }
 
   const startBot = () => {
-    setValidationError(''); if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected.'); return }
+    setValidationError('')
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) { setValidationError('Not connected to the selected account. Wait for the account connection to recover.'); return }
+    if (balanceAccountIdRef.current !== accountId || !Number.isFinite(accountBalanceRef.current)) { setValidationError('Waiting for balance confirmation from the selected account. Trading has not started.'); return }
     isRunningRef.current = true; setIsRunning(true); sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0
     currentStakeRef.current = parseFloat(stake); recoveryLedgerRef.current = createRecoveryLedger(parseFloat(stake) || 1); hasLoggedScanningRef.current = false; reconnectAttemptsRef.current = 0
     consecutiveLossesRef.current = 0
