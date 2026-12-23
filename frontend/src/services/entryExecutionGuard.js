@@ -11,6 +11,11 @@ export function recordSettledSetup(guard, signal, liveTickCount, isWin) {
   if (isWin) { if (guard.blockedSetup?.key === key) guard.blockedSetup = null; return; }
   guard.blockedSetup = { key, liveTickCount: Number(liveTickCount) || 0 };
 }
+export function candidateExecutionKey(candidate) {
+  const signal = candidate?.signal || candidate || {};
+  return [candidate?.symbol || signal.symbol || signal.market || '', signal.tradeType || '', signal.subTradeType || '', signal.option || '', signal.barrier ?? signal.predictedDigit ?? '', signal.duration ?? '', signal.timeframeUnit || ''].join('|');
+}
+
 export function shouldBlockRepeatedSetup(guard, signal) {
   const blocked = guard?.blockedSetup;
   // Do not release the same losing setup merely because three ticks elapsed.
@@ -26,7 +31,8 @@ export function shouldBlockRepeatedSetup(guard, signal) {
 export function selectNextEligibleCandidate(candidates, guard, {
   postLossAt = 0,
   researchUpdatedAt = 0,
-  lastLiveAtBySymbol = {}
+  lastLiveAtBySymbol = {},
+  excludedCandidateKeys = new Set()
 } = {}) {
   if (!Array.isArray(candidates)) return null;
   const hasFreshResearch = !postLossAt || Number(researchUpdatedAt) > Number(postLossAt);
@@ -38,6 +44,7 @@ export function selectNextEligibleCandidate(candidates, guard, {
       symbol: candidate.signal?.symbol || candidate.symbol || candidate.signal?.market
     };
     if (shouldBlockRepeatedSetup(guard, signal)) return false;
+    if (excludedCandidateKeys?.has(candidateExecutionKey(candidate))) return false;
     if (postLossAt && Number(lastLiveAtBySymbol[candidate.symbol || signal.symbol] || 0) <= Number(postLossAt)) return false;
     return true;
   }) || null;

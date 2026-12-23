@@ -11,7 +11,7 @@ import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome }
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateAutoExit } from '../services/autoExitManager'
-import { createEntryExecutionGuard, recordSettledSetup, selectNextEligibleCandidate } from '../services/entryExecutionGuard'
+import { createEntryExecutionGuard, recordSettledSetup, selectNextEligibleCandidate, candidateExecutionKey } from '../services/entryExecutionGuard'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
@@ -83,6 +83,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const connectionGenerationRef = useRef(0)
   // Research runs on its own cadence and never waits for contract settlement.
   const latestResearchRef = useRef({ updatedAt: 0, candidates: [], marketCount: 0 })
+  // A candidate that fails an execution-specific check is skipped for the current
+  // research snapshot, allowing the next ranked market to be evaluated.
+  const rejectedCandidatesRef = useRef({ researchUpdatedAt: 0, keys: new Set() })
   const researchInFlightRef = useRef(false)
   const researchTimerRef = useRef(null)
   const connectionActiveRef = useRef(false)
@@ -463,10 +466,14 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         // Skip a blocked losing setup before ranking the next available candidate.
         // After a loss, require both a newer research pass and a fresh tick on
         // the candidate's own market; one stale leader cannot starve the queue.
+        if (rejectedCandidatesRef.current.researchUpdatedAt !== researchSnapshot.updatedAt) {
+          rejectedCandidatesRef.current = { researchUpdatedAt: researchSnapshot.updatedAt, keys: new Set() }
+        }
         const currentTarget = selectNextEligibleCandidate(refreshedQueue, entryGuardRef.current, {
           postLossAt: postLossValidationAtRef.current,
           researchUpdatedAt: researchSnapshot.updatedAt,
-          lastLiveAtBySymbol: lastLiveAtRef.current
+          lastLiveAtBySymbol: lastLiveAtRef.current,
+          excludedCandidateKeys: rejectedCandidatesRef.current.keys
         })
         if (!currentTarget) {
           const activeFeeds = Number(researchSnapshot.marketCount || 0)
@@ -492,8 +499,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         // calibrated probability and must not impose arbitrary entry delays.
         const adaptiveGate = getAdaptiveStrategyStatus(signal, Date.now())
         if (adaptiveGate.blocked) {
-          // Continue evaluating in the background until protection permits an entry.
-          await new Promise(resolve => setTimeout(resolve, Math.min(5000, Math.max(500, adaptiveGate.blockedUntil - Date.now()))))
+          // Do not wait on one blocked market while other ranked candidates exist.
+          rejectedCandidatesRef.current.keys.add(candidateExecutionKey(currentTarget))
           continue
         }
         const accountRisk = evaluateAccountRisk({ balance: accountBalanceRef.current, sessionPL: sessionPLRef.current, targetProfit, stopLoss, nextStake: currentStakeRef.current })
@@ -517,7 +524,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
             prices: liveTickDataRef.current[currentTarget.symbol] || [],
             lastLiveAt: lastLiveAtRef.current[currentTarget.symbol] || 0
           }, { now: Date.now(), maxSignalAgeMs: 1500 })
-          if (!proposalFreshness.valid) break
+          if (!proposalFreshness.valid) {
+            rejectedCandidatesRef.current.keys.add(candidateExecutionKey(currentTarget))
+            break
+          }
           lastProposalAtRef.current = Date.now()
           proposalRes = await wsRequest(buildProposal(signal, requestedStake))
           if (!isRunningRef.current) break
@@ -554,8 +564,10 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         }
         if (!isRunningRef.current) break
         if (!quoteConverged || !proposalRes?.proposal || !quoteRecovery) {
-          
-          await new Promise(resolve => setTimeout(resolve, 500))
+          // A stale/uneconomic quote is a rejection of this candidate for this
+          // scan, not a reason to retry the same top-ranked market indefinitely.
+          rejectedCandidatesRef.current.keys.add(candidateExecutionKey(currentTarget))
+          await new Promise(resolve => setTimeout(resolve, 100))
           continue
         }
         currentStakeRef.current = requestedStake
@@ -581,11 +593,11 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         }
         const liveCheck = validateLiveOpportunity(signal, marketSnapshot, { now: Date.now(), maxSignalAgeMs: 1500 })
         if (!liveCheck.valid) {
-          
+          rejectedCandidatesRef.current.keys.add(candidateExecutionKey(currentTarget))
           continue
         }
         const entryCheck = validateEntryWindow(signal, { maxSignalAgeMs: 1500, proposalBudgetMs: 300, minimumRemainingMs: 250 })
-        if (!entryCheck.valid) { ; continue }
+        if (!entryCheck.valid) { rejectedCandidatesRef.current.keys.add(candidateExecutionKey(currentTarget)); continue }
         
         const buyRes = await wsRequest({ buy: proposalRes.proposal.id, price: proposalRes.proposal.ask_price })
         addLog(`Trade opened: ${signal.market} — ${signal.option} — ${requestedStake.toFixed(2)}.`)
@@ -663,6 +675,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     lastProposalAtRef.current = 0
     proposalBackoffMsRef.current = 3000
     postLossValidationAtRef.current = 0
+    rejectedCandidatesRef.current = { researchUpdatedAt: 0, keys: new Set() }
     lastCalibrationNoticeRef.current = ''
     balanceWaitLoggedRef.current = false
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConfluenceScore(0)
