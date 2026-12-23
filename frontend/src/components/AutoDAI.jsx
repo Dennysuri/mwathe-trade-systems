@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, ShieldCheck, Activity, Lock } from 'lucide-react'
 import { boundedNextStake, buildProposal, MARKET_SYMBOLS, VOLATILITY_MARKETS } from '../services/tradingCore'
+import { recordTradeResult } from '../services/tradeHistory'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateStrategyEnsemble, validateEntryWindow } from '../services/strategyIntelligence'
 import { recordContractOutcome, getForwardContractCalibration } from '../services/contractOutcomeIntelligence'
@@ -49,7 +50,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
   const [stopLoss, setStopLoss] = useState('10.00')
   const [isRunning, setIsRunning] = useState(false)
   const [validationError, setValidationError] = useState('')
-  const [logs, setLogs] = useState(() => { try { return JSON.parse(localStorage.getItem('mwathe:autod-ai-logs:v1') || 'null') || ['AI Core initialized.'] } catch { return ['AI Core initialized.'] } })
+  const [logs, setLogs] = useState(['AI Core initialized.'])
   const [currentPL, setCurrentPL] = useState(0.00)
   const [accountBalance, setAccountBalance] = useState(null)
   const [totalTrades, setTotalTrades] = useState(0)
@@ -89,7 +90,6 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
 
 
   const addLog = (msg) => setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`].slice(-2000))
-  useEffect(() => { try { localStorage.setItem('mwathe:autod-ai-logs:v1', JSON.stringify(logs)) } catch {} }, [logs])
   useEffect(() => { if (logRef.current && shouldAutoScrollRef.current) logRef.current.scrollTop = logRef.current.scrollHeight }, [logs])
   useEffect(() => { if (SUB_TRADE_TYPES[tradeType]?.length > 0) setSubTradeType(SUB_TRADE_TYPES[tradeType][0]); else setSubTradeType('') }, [tradeType])
   useEffect(() => { if (subTradeType && OPTIONS[subTradeType]) setOption(OPTIONS[subTradeType][0]) }, [subTradeType])
@@ -419,6 +419,7 @@ export default function AutoDAI({ token, accountId, onBalanceUpdate }) {
     const config = configRef.current
     session.totalTrades += 1
     const settledSignal = pendingEntryRef.current || {}
+    recordTradeResult({ bot: 'AutoD AI', accountId, contractId: currentContract?.id, market: settledSignal.market || settledSignal.symbol || config.selectedMarket, contractType: settledSignal.tradeType || config.tradeType, option: settledSignal.option || config.option, stake: session.stake, profit, currency: accountCurrencyRef.current })
     const outcomeStats = recordContractOutcome(settledSignal, { profit, stake: session.stake, contractId: currentContract?.id, bot: 'AutoD AI', accountType: /^VRTC/i.test(String(accountId || '')) ? 'demo' : 'real', quote: settledSignal.quote })
     recordAdaptiveOutcome(settledSignal, { profit, stake: session.stake, bot: 'AutoD AI' })
     recoveryLedgerRef.current = recordRecoveryOutcome(recoveryLedgerRef.current, { profit, baseStakeWinProfit: Number(settledSignal.baseStakeWinProfit) || 0 })

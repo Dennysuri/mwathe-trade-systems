@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Menu, X, BarChart3, Signal, Bot, Cpu, Settings, Zap } from 'lucide-react'
 import AnalysisTool from '../components/AnalysisTool'
@@ -18,6 +19,22 @@ const menuItems = [
 ]
 
 export default function TradingPage() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    const applyTheme = value => {
+      try { const saved = value || JSON.parse(localStorage.getItem('mwathe:app-settings:v1') || '{}'); document.documentElement.dataset.theme = saved.theme || 'dark' } catch { document.documentElement.dataset.theme = 'dark' }
+    }
+    applyTheme()
+    const onSettings = event => applyTheme(event.detail)
+    window.addEventListener('mwathe:settings-updated', onSettings)
+    return () => window.removeEventListener('mwathe:settings-updated', onSettings)
+  }, [])
+  useEffect(() => {
+    // Execution feeds belong to the current browser session only. Settled trade
+    // results live separately in mwathe:trade-history:v1 and are not cleared here.
+    localStorage.removeItem('mwathe:denny-bots-logs:v1')
+    localStorage.removeItem('mwathe:autod-ai-logs:v1')
+  }, [])
   const [menuOpen, setMenuOpen] = useState(false)
   const [activeSection, setActiveSection] = useState('analysis')
   const [visitedSections, setVisitedSections] = useState(['analysis'])
@@ -26,6 +43,7 @@ export default function TradingPage() {
   const [accountType, setAccountType] = useState('real')
   const [accountId, setAccountId] = useState('')
   const [isConnected, setIsConnected] = useState(false)
+  const accountSocketRef = useRef(null)
   const [accounts, setAccounts] = useState([])
   const [signals, setSignals] = useState([])
   const [dennyAnalysisConnected, setDennyAnalysisConnected] = useState(false)
@@ -55,6 +73,7 @@ export default function TradingPage() {
       if (!wsUrl) throw new Error('No WebSocket URL')
 
       const websocket = new WebSocket(wsUrl)
+      accountSocketRef.current = websocket
       websocket.onopen = () => websocket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }))
       websocket.onmessage = (event) => {
         try {
@@ -114,6 +133,7 @@ export default function TradingPage() {
   const handleSignalGenerated = (signal) => { setSignals(prev => prev.some(item => item.id === signal.id) ? prev : [signal, ...prev].slice(0, 100)) }
   const handleResetSignals = () => { setSignals([]) }
   const handleBalanceUpdate = (newBalance) => { setBalance(newBalance) }
+  const handleDisconnect = () => { if (accountSocketRef.current) { accountSocketRef.current.close(); accountSocketRef.current = null }; localStorage.removeItem('deriv_access_token'); setIsConnected(false); setAccountId(''); setAccounts([]); navigate('/navigation') }
 
   useEffect(() => { return () => { if (intervalRef.current) clearInterval(intervalRef.current) } }, [])
   const token = localStorage.getItem('deriv_access_token')
@@ -125,7 +145,7 @@ export default function TradingPage() {
       case 'denny': return null
       case 'automated': return null
       case 'autod': return null
-      case 'settings': return <AppSettings />
+      case 'settings': return <AppSettings accountId={accountId} accountType={accountType} currency={currency} balance={balance} isConnected={isConnected} onDisconnect={handleDisconnect} />
       default: return null
     }
   }

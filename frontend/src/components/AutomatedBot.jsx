@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, ShieldCheck, Zap } from 'lucide-react'
 import { buildProposal, VOLATILITY_MARKETS } from '../services/tradingCore'
+import { recordTradeResult } from '../services/tradeHistory'
 import { validateEntryWindow } from '../services/strategyIntelligence'
 import { evaluateForwardCalibrationGate } from '../services/forwardCalibrationGate'
 import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
@@ -553,6 +554,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
         const profit = parseFloat(contractResult.profit || 0); const isWin = profit > 0
+        recordTradeResult({ bot: 'Automated Bot', accountId, accountType, contractId: contractResult.contract_id, market: signal.market || signal.symbol, contractType: signal.tradeType, option: signal.option, stake: currentStakeRef.current, profit, currency: proposalRes.proposal.currency || 'USD' })
         recordContractOutcome(signal, { profit, stake: currentStakeRef.current, contractId: contractResult.contract_id, bot: 'Automated Bot', accountType, quote: proposalRes.proposal })
         recordAdaptiveOutcome(signal, { profit, stake: currentStakeRef.current, score: currentTarget.score, bot: 'Automated Bot' })
         
