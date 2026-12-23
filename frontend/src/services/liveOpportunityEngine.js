@@ -11,7 +11,7 @@ const DEFAULT_MAX_AGE_MS = 5000;
 export async function rankLiveMarketOpportunities(markets, config = {}, {
   now = Date.now(),
   maxAgeMs = DEFAULT_MAX_AGE_MS,
-  minLiveTicks = 1,
+  minLiveTicks = 10,
   onMarketEvaluation
 } = {}) {
   const evaluated = await Promise.all((markets || []).map(async market => {
@@ -28,8 +28,8 @@ export async function rankLiveMarketOpportunities(markets, config = {}, {
     const prices = (market?.prices || market?.livePrices || []).map(Number).filter(Number.isFinite);
     const liveTicks = Number(market?.liveTicks || 0);
     const lastLiveAt = Number(market?.lastLiveAt || 0);
-    if (!market?.symbol || liveTicks < minLiveTicks || !(market?.livePrices || []).length) {
-      reportStatus('WAITING_FOR_FIRST_LIVE_TICK'); return null;
+    if (!market?.symbol || liveTicks < minLiveTicks || (market?.livePrices || []).length < minLiveTicks) {
+      reportStatus('WAITING_FOR_LIVE_VALIDATION', { requiredLiveTicks: minLiveTicks }); return null;
     }
     if (!lastLiveAt || now - lastLiveAt < 0 || now - lastLiveAt > maxAgeMs) {
       reportStatus('STALE_FEED'); return null;
