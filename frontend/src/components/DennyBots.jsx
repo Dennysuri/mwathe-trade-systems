@@ -111,6 +111,7 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
   const signalsRef = useRef(signals)
   const consumedSignalsRef = useRef(new Set())
   const lastSetupLogSignatureRef = useRef('')
+  const lastSetupLogAtRef = useRef(0)
   useEffect(() => { signalsRef.current = signals }, [signals])
   useEffect(() => { const rule=getTimeframeRule(tradeType,subTradeType); if(rule && !rule.units.includes(timeframeUnit)){const unit=rule.defaultUnit;setTimeframeUnit(unit);setDurationValue(rule.ranges[unit][0])} }, [tradeType, subTradeType])
 
@@ -326,9 +327,12 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
           setConfidenceScore(analysis.confidence)
           const scoreBand = Math.floor(Number(analysis.confidence || 0) / 10)
           const setupSignature = `${analysis.signal || 'NO_SIGNAL'}|${(analysis.reasons || []).join('|')}|${scoreBand}`
-          if (setupSignature !== lastSetupLogSignatureRef.current) {
+          const setupChanged = setupSignature !== lastSetupLogSignatureRef.current
+          const setupLogDue = Date.now() - lastSetupLogAtRef.current >= 15000
+          if (setupChanged && (!lastSetupLogSignatureRef.current || setupLogDue)) {
             addLog(`📊 Setup changed: ${analysis.confidence}/100 | ${analysis.signal || 'No entry'} | ${(analysis.reasons || []).join(', ')}`)
             lastSetupLogSignatureRef.current = setupSignature
+            lastSetupLogAtRef.current = Date.now()
           }
 
           const minConf = Math.max(parseFloat(minConfidence) || 70, consecutiveLossesRef.current >= 2 ? 82 : 0)
@@ -474,6 +478,8 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
     sessionPLRef.current = 0; totalTradesRef.current = 0; winsRef.current = 0; lossesRef.current = 0; consecutiveLossesRef.current = 0
     currentStakeRef.current = parseFloat(stake)
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setConsecutiveLosses(0); setCurrentStake(parseFloat(stake)); setConfidenceScore(0); shouldAutoScrollRef.current=true
+    lastSetupLogSignatureRef.current = ''
+    lastSetupLogAtRef.current = 0
     addLog('🚀 DENNY BOT STARTED')
     addLog(`Market: ${selectedMarket} | Stake: $${stake} | Martingale: ${martingaleFactor}x`)
     addLog(connectedMode
