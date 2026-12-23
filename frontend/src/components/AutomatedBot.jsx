@@ -73,6 +73,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const entryGuardRef = useRef(createEntryExecutionGuard())
   const lastProposalAtRef = useRef(0)
   const proposalBackoffMsRef = useRef(3000)
+  const postLossValidationAtRef = useRef(0)
   const lastResearchNoticeRef = useRef('')
   const lastCalibrationNoticeRef = useRef('')
   const balanceWaitLoggedRef = useRef(false)
@@ -473,6 +474,15 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           continue
         }
         hasLoggedScanningRef.current = false
+        if (postLossValidationAtRef.current) {
+          const freshScan = researchSnapshot.updatedAt > postLossValidationAtRef.current
+          const freshMarketTick = (lastLiveAtRef.current[currentTarget.symbol] || 0) > postLossValidationAtRef.current
+          if (!freshScan || !freshMarketTick) {
+            await new Promise(resolve => setTimeout(resolve, 500))
+            continue
+          }
+          postLossValidationAtRef.current = 0
+        }
         const signal = {
           ...currentTarget.signal,
           setupScore: currentTarget.score,
@@ -594,6 +604,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           lossesRef.current += 1
           consecutiveLossesRef.current++
           recordSettledSetup(entryGuardRef.current, signal, settledLiveTickCount, false)
+          postLossValidationAtRef.current = Date.now()
+          addLog('Loss protection: waiting for a new full research scan and fresh market tick before any next entry.')
           addLog('Loss protection: the same market/contract/direction now requires 3 fresh live ticks before re-entry.')
         }
         // A broker-confirmed settlement must be visible before evaluating the next stake.
@@ -650,6 +662,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     entryGuardRef.current = createEntryExecutionGuard()
     lastProposalAtRef.current = 0
     proposalBackoffMsRef.current = 3000
+    postLossValidationAtRef.current = 0
     lastCalibrationNoticeRef.current = ''
     balanceWaitLoggedRef.current = false
     setCurrentPL(0); setTotalTrades(0); setWins(0); setLosses(0); setCurrentStake(parseFloat(stake)); setConfluenceScore(0)
