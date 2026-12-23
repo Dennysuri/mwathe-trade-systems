@@ -542,8 +542,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
             netProfitPerUnit: quoteNetRate
           })
           if (!quoteRecovery.allowed) {
-            addLog('Trading paused: the recovery requirement exceeds your configured martingale progression.')
-            isRunningRef.current = false; setIsRunning(false); break
+            // Keep researching; skip this quote rather than exceeding the
+            // configured progression or permanently stopping on one payout.
+            break
           }
           if (Math.abs(quoteRecovery.stake - requestedStake) < 0.01) {
             quoteConverged = true
@@ -626,18 +627,14 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         recoveryLedgerRef.current = recordRecoveryOutcome(recoveryLedgerRef.current, {
           profit, baseStakeWinProfit: (parseFloat(stake) || 1) * netProfitPerUnit
         })
-        const recoveryDecision = nextRecoveryStake(recoveryLedgerRef.current, {
-          baseStake: parseFloat(stake) || 1,
-          currentStake: currentStakeRef.current,
-          martingaleFactor: parseFloat(martingaleFactor) || 1,
-          netProfitPerUnit
-        })
-        if (!recoveryDecision.allowed) {
-          addLog('Trading paused: the recovery requirement exceeds your configured martingale progression.')
-          isRunningRef.current = false; setIsRunning(false); break
-        }
-        
-        currentStakeRef.current = recoveryDecision.stake
+        const configuredBaseStake = parseFloat(stake) || 1
+        const configuredFactor = parseFloat(martingaleFactor) || 1
+        // Progress exactly by the configured multiplier while a deficit remains.
+        // The next live quote separately proves whether that stake can satisfy
+        // the recovery requirement; an inadequate quote is skipped, not upsized.
+        currentStakeRef.current = recoveryLedgerRef.current.deficit <= 0.005
+          ? roundStake(configuredBaseStake)
+          : roundStake(currentStakeRef.current * configuredFactor)
         setCurrentStake(currentStakeRef.current)
         if (sessionPLRef.current >= parseFloat(targetProfit)) { addLog(`Profit target reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
         if (sessionPLRef.current <= -parseFloat(stopLoss)) { addLog(`Configured loss limit reached (${sessionPLRef.current.toFixed(2)}); new trades stopped.`); setIsRunning(false); isRunningRef.current = false; break }
