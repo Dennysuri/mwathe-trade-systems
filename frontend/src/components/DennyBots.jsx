@@ -362,9 +362,9 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
           if (!market) { addLog('Rejected signal: unsupported market.'); continue }
           setSelectedMarket(market); setTradeType(signal.tradeType); setSubTradeType(signal.subTradeType || ''); setOption(signal.option); setPredictedDigit(String(signal.predictedDigit ?? predictedDigit)); setDurationValue(Number(signal.duration || durationValue)); setTimeframeUnit(signal.timeframeUnit || timeframeUnit); setDurationValue(Number(signal.duration || durationValue))
           addLog(`Analysis signal received: ${market} | ${signal.tradeType} / ${signal.subTradeType || ''} / ${signal.option} | Thamira ${signal.setupScore || 0}/94`)
-          const marketHistory = await wsRequest({ ticks_history: signal.symbol, count: 250, end: 'latest', style: 'ticks' })
-          if (marketHistory.history?.prices?.length) tickHistoryRef.current = marketHistory.history.prices.map(Number).filter(Number.isFinite).slice(-500)
-          else { addLog('Signal market history unavailable; waiting for a fresh signal.'); await new Promise(r => setTimeout(r, 500)); continue }
+          // The Analysis Tool signal already carries the validated market/contract context.
+          // Do not insert another 250-tick history round trip here: it consumes the
+          // signal's short validity window without improving the execution decision.
           proposalReq = buildProposal(signal, roundStake(currentStakeRef.current), currency)
           setConfidenceScore(Number(signal.setupScore || signal.confidence || 0))
         } else {
@@ -376,10 +376,15 @@ export default function DennyBots({ token, accountId, currency = 'USD', onBalanc
         }
         const entryCheck = validateEntryWindow(executionSignal, { maxSignalAgeMs: 15000, proposalBudgetMs: 1500, minimumRemainingMs: 500 })
         if (!entryCheck.valid) { addLog(`Rejected entry: ${entryCheck.reason}`); continue }
-        const available = await wsRequest({ contracts_for: proposalReq.underlying_symbol })
-        const offeredContracts = available.contracts_for?.available || []
-        if (!offeredContracts.some(contract => contract.contract_type === proposalReq.contract_type)) {
-          throw new Error(`Deriv does not offer ${proposalReq.contract_type} for ${proposalReq.underlying_symbol} in ${currency}. No order was sent.`)
+        // In connected mode the Analysis Tool has already selected a live, supported
+        // contract profile. Request the proposal directly; Deriv validates current
+        // availability in the proposal response. This removes an extra network RTT.
+        if (!connectedMode) {
+          const available = await wsRequest({ contracts_for: proposalReq.underlying_symbol })
+          const offeredContracts = available.contracts_for?.available || []
+          if (!offeredContracts.some(contract => contract.contract_type === proposalReq.contract_type)) {
+            throw new Error(`Deriv does not offer ${proposalReq.contract_type} for ${proposalReq.underlying_symbol} in ${currency}. No order was sent.`)
+          }
         }
 
         addLog(`Requesting ${proposalReq.contract_type} proposal on ${proposalReq.underlying_symbol}...`)
