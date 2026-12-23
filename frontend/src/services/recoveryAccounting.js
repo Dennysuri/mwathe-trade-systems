@@ -39,10 +39,10 @@ export function recordRecoveryOutcome(ledger, {
 
 /**
  * Size the next recovery order from the remaining cumulative gap and the
- * current quote's net-profit-per-unit. The configured martingale is the
- * minimum recovery progression; the quote-derived stake may be higher.
- * The configured progression compounds from the previous stake; account and
- * configured stop-loss guards authorize the resulting amount.
+ * current quote's net-profit-per-unit. The configured martingale is a strict
+ * maximum progression from the previous executed stake. If the quote-derived
+ * recovery requirement exceeds that progression, the next trade is rejected;
+ * the user's multiplier is never silently exceeded.
  */
 export function nextRecoveryStake(ledger, {
   baseStake = ledger?.baseStake || 1,
@@ -62,12 +62,16 @@ export function nextRecoveryStake(ledger, {
       reason: 'The quoted contract has no positive net winning return.' };
   }
   const requiredStake = deficit / rate;
-  const configuredProgression = Math.max(base, Number(currentStake) || base) * factor;
-  const stake = Math.max(configuredProgression, requiredStake);
-  if (!Number.isFinite(stake) || stake <= 0) {
+  const configuredProgression = roundMoney(Math.max(base, Number(currentStake) || base) * factor);
+  if (!Number.isFinite(configuredProgression) || configuredProgression <= 0) {
     return { allowed: false, recovered: false, stake: null, requiredStake: roundMoney(requiredStake), deficit,
-      reason: 'The quote-derived recovery stake is not a valid finite amount.' };
+      reason: 'The configured martingale progression is not a valid finite amount.' };
   }
-  return { allowed: true, recovered: false, stake: roundMoney(stake),
-    requiredStake: roundMoney(requiredStake), deficit };
+  if (!Number.isFinite(requiredStake) || requiredStake > configuredProgression + 0.005) {
+    return { allowed: false, recovered: false, stake: null, requiredStake: roundMoney(requiredStake),
+      maximumStake: configuredProgression, deficit,
+      reason: 'The recovery requirement exceeds the configured martingale progression.' };
+  }
+  return { allowed: true, recovered: false, stake: configuredProgression,
+    requiredStake: roundMoney(requiredStake), maximumStake: configuredProgression, deficit };
 }
