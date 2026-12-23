@@ -11,7 +11,7 @@ import { evaluateAccountRisk, getAdaptiveStrategyStatus, recordAdaptiveOutcome }
 import { appendTickBuffer, seedTickBuffer } from '../services/marketTickBuffer'
 import { createRecoveryLedger, nextRecoveryStake, recordRecoveryOutcome } from '../services/recoveryAccounting'
 import { evaluateAutoExit } from '../services/autoExitManager'
-import { createEntryExecutionGuard, recordSettledSetup, shouldBlockRepeatedSetup } from '../services/entryExecutionGuard'
+import { createEntryExecutionGuard, recordSettledSetup, selectNextEligibleCandidate } from '../services/entryExecutionGuard'
 import { TIMEFRAME_RULES, getTimeframeRule, normalizeTimeframe } from '../services/timeframeRules'
 
 const copyLogFeed = async (entries) => {
@@ -460,7 +460,14 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         // snapshot is never used for entry; the next parallel pass refreshes it.
         const researchSnapshot = latestResearchRef.current
         const refreshedQueue = Date.now() - researchSnapshot.updatedAt <= 2500 ? researchSnapshot.candidates : []
-        const currentTarget = refreshedQueue[0]
+        // Skip a blocked losing setup before ranking the next available candidate.
+        // After a loss, require both a newer research pass and a fresh tick on
+        // the candidate's own market; one stale leader cannot starve the queue.
+        const currentTarget = selectNextEligibleCandidate(refreshedQueue, entryGuardRef.current, {
+          postLossAt: postLossValidationAtRef.current,
+          researchUpdatedAt: researchSnapshot.updatedAt,
+          lastLiveAtBySymbol: lastLiveAtRef.current
+        })
         if (!currentTarget) {
           const activeFeeds = Number(researchSnapshot.marketCount || 0)
           const config = researchConfigRef.current
@@ -474,25 +481,13 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           continue
         }
         hasLoggedScanningRef.current = false
-        if (postLossValidationAtRef.current) {
-          const freshScan = researchSnapshot.updatedAt > postLossValidationAtRef.current
-          const freshMarketTick = (lastLiveAtRef.current[currentTarget.symbol] || 0) > postLossValidationAtRef.current
-          if (!freshScan || !freshMarketTick) {
-            await new Promise(resolve => setTimeout(resolve, 500))
-            continue
-          }
-          postLossValidationAtRef.current = 0
-        }
+        if (postLossValidationAtRef.current) postLossValidationAtRef.current = 0
         const signal = {
           ...currentTarget.signal,
           setupScore: currentTarget.score,
           growthRate: 0.01, multiplier: 100, takeProfit: Math.max(0.01, (parseFloat(targetProfit) || 0) - sessionPLRef.current), contractStopLoss: Math.max(0.01, (parseFloat(stopLoss) || 0) + sessionPLRef.current)
         }
         const liveTicksAtSelection = liveTickCountRef.current[currentTarget.symbol] || 0
-        if (shouldBlockRepeatedSetup(entryGuardRef.current, signal, liveTicksAtSelection)) {
-          await new Promise(resolve => setTimeout(resolve, 500))
-          continue
-        }
         // Loss history is tracked for diagnostics, but setup score is not a
         // calibrated probability and must not impose arbitrary entry delays.
         const adaptiveGate = getAdaptiveStrategyStatus(signal, Date.now())
