@@ -40,9 +40,9 @@ export function recordRecoveryOutcome(ledger, {
 /**
  * Size the next recovery order from the remaining cumulative gap and the
  * current quote's net-profit-per-unit. The configured martingale is a strict
- * maximum progression from the previous executed stake. If the quote-derived
- * recovery requirement exceeds that progression, the next trade is rejected;
- * the user's multiplier is never silently exceeded.
+ * maximum progression from the previous executed stake. A single trade is not
+ * required to erase the entire cumulative deficit: partial recovery is recorded
+ * at settlement and the configured progression continues until the ledger clears.
  */
 export function nextRecoveryStake(ledger, {
   baseStake = ledger?.baseStake || 1,
@@ -67,11 +67,15 @@ export function nextRecoveryStake(ledger, {
     return { allowed: false, recovered: false, stake: null, requiredStake: roundMoney(requiredStake), deficit,
       reason: 'The configured martingale progression is not a valid finite amount.' };
   }
-  if (!Number.isFinite(requiredStake) || requiredStake > configuredProgression + 0.005) {
-    return { allowed: false, recovered: false, stake: null, requiredStake: roundMoney(requiredStake),
+  if (!Number.isFinite(requiredStake)) {
+    return { allowed: false, recovered: false, stake: null, requiredStake: Infinity,
       maximumStake: configuredProgression, deficit,
-      reason: 'The recovery requirement exceeds the configured martingale progression.' };
+      reason: 'The quoted recovery requirement is not finite.' };
   }
   return { allowed: true, recovered: false, stake: configuredProgression,
-    requiredStake: roundMoney(requiredStake), maximumStake: configuredProgression, deficit };
+    requiredStake: roundMoney(requiredStake), maximumStake: configuredProgression, deficit,
+    fullRecoveryPossible: requiredStake <= configuredProgression + 0.005,
+    reason: requiredStake <= configuredProgression + 0.005
+      ? 'The configured progression can recover the current deficit in one win.'
+      : 'The configured progression permits partial recovery; the remaining deficit carries forward.' };
 }
