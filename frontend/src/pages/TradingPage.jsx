@@ -21,6 +21,15 @@ const menuItems = [
 export default function TradingPage() {
   const navigate = useNavigate()
   useEffect(() => {
+    const applyTheme = value => {
+      try { const saved = value || JSON.parse(localStorage.getItem('mwathe:app-settings:v1') || '{}'); document.documentElement.dataset.theme = saved.theme || 'dark' } catch { document.documentElement.dataset.theme = 'dark' }
+    }
+    applyTheme()
+    const onSettings = event => applyTheme(event.detail)
+    window.addEventListener('mwathe:settings-updated', onSettings)
+    return () => window.removeEventListener('mwathe:settings-updated', onSettings)
+  }, [])
+  useEffect(() => {
     // Execution feeds belong to the current browser session only. Settled trade
     // results live separately in mwathe:trade-history:v1 and are not cleared here.
     localStorage.removeItem('mwathe:denny-bots-logs:v1')
