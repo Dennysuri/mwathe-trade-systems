@@ -18,6 +18,12 @@ const menuItems = [
 ]
 
 export default function TradingPage() {
+  useEffect(() => {
+    // Execution feeds belong to the current browser session only. Settled trade
+    // results live separately in mwathe:trade-history:v1 and are not cleared here.
+    localStorage.removeItem('mwathe:denny-bots-logs:v1')
+    localStorage.removeItem('mwathe:autod-ai-logs:v1')
+  }, [])
   const [menuOpen, setMenuOpen] = useState(false)
   const [activeSection, setActiveSection] = useState('analysis')
   const [visitedSections, setVisitedSections] = useState(['analysis'])
