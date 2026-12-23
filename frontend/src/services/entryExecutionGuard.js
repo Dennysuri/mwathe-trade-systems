@@ -40,6 +40,9 @@ export function selectNextEligibleCandidate(candidates, guard, {
   postLossAt = 0,
   researchUpdatedAt = 0,
   lastLiveAtBySymbol = {},
+  liveTickCountBySymbol = {},
+  postLossTickCountsBySymbol = {},
+  minimumPostLossTicks = 2,
   excludedCandidateKeys = new Set()
 } = {}) {
   if (!Array.isArray(candidates)) return null;
@@ -53,7 +56,14 @@ export function selectNextEligibleCandidate(candidates, guard, {
     };
     if (shouldBlockRepeatedSetup(guard, signal)) return false;
     if (excludedCandidateKeys?.has(candidateExecutionKey(candidate))) return false;
-    if (postLossAt && Number(lastLiveAtBySymbol[candidate.symbol || signal.symbol] || 0) <= Number(postLossAt)) return false;
+    const symbol = candidate.symbol || signal.symbol;
+    if (postLossAt && Number(lastLiveAtBySymbol[symbol] || 0) <= Number(postLossAt)) return false;
+    if (postLossAt) {
+      const ticksSinceLoss = Number(liveTickCountBySymbol[symbol] || 0)
+        - Number(postLossTickCountsBySymbol[symbol] || 0);
+      if (ticksSinceLoss < Math.max(1, Number(minimumPostLossTicks) || 2)) return false;
+      if (Number(signal.createdAt || 0) <= Number(postLossAt)) return false;
+    }
     return true;
   }) || null;
 }
