@@ -529,12 +529,20 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           const quoteAsk = Number(proposalRes.proposal?.ask_price)
           const quotePayout = Number(proposalRes.proposal?.payout)
           const quoteNetRate = quoteAsk > 0 && quotePayout > quoteAsk ? (quotePayout - quoteAsk) / quoteAsk : 0
+          const configuredBaseStake = parseFloat(stake) || 1
+          const configuredFactor = parseFloat(martingaleFactor) || 1
+          // currentStakeRef already holds the permitted stake for this trade.
+          // Pass its prior-step equivalent so quote validation checks that
+          // amount against the strict configured progression instead of
+          // multiplying it a second time.
           quoteRecovery = nextRecoveryStake(recoveryLedgerRef.current, {
-            baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
+            baseStake: configuredBaseStake,
+            currentStake: Math.max(configuredBaseStake, requestedStake / configuredFactor),
+            martingaleFactor: configuredFactor,
             netProfitPerUnit: quoteNetRate
           })
           if (!quoteRecovery.allowed) {
-            addLog('Recovery limit reached; no further entry will be placed.')
+            addLog('Trading paused: the recovery requirement exceeds your configured martingale progression.')
             isRunningRef.current = false; setIsRunning(false); break
           }
           if (Math.abs(quoteRecovery.stake - requestedStake) < 0.01) {
@@ -605,8 +613,6 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           consecutiveLossesRef.current++
           recordSettledSetup(entryGuardRef.current, signal, settledLiveTickCount, false)
           postLossValidationAtRef.current = Date.now()
-          addLog('Loss protection: waiting for a new full research scan and fresh market tick before any next entry.')
-          addLog('Loss protection: the same market/contract/direction now requires 3 fresh live ticks before re-entry.')
         }
         // A broker-confirmed settlement must be visible before evaluating the next stake.
         setTotalTrades(totalTradesRef.current)
@@ -621,11 +627,13 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           profit, baseStakeWinProfit: (parseFloat(stake) || 1) * netProfitPerUnit
         })
         const recoveryDecision = nextRecoveryStake(recoveryLedgerRef.current, {
-          baseStake: parseFloat(stake) || 1, martingaleFactor: parseFloat(martingaleFactor) || 1,
+          baseStake: parseFloat(stake) || 1,
+          currentStake: currentStakeRef.current,
+          martingaleFactor: parseFloat(martingaleFactor) || 1,
           netProfitPerUnit
         })
         if (!recoveryDecision.allowed) {
-          addLog('Recovery limit reached; new entries stopped.')
+          addLog('Trading paused: the recovery requirement exceeds your configured martingale progression.')
           isRunningRef.current = false; setIsRunning(false); break
         }
         
