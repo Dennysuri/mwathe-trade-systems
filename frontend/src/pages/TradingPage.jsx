@@ -186,6 +186,7 @@ export default function TradingPage() {
           setAccounts(processedAccounts)
           const savedAccountId = localStorage.getItem('deriv_selected_account_id')
           const defaultAcc = processedAccounts.find(acc => acc.id === savedAccountId) || processedAccounts[0]
+          setBalance(0)
           setAccountId(defaultAcc.id)
           localStorage.setItem('deriv_selected_account_id', defaultAcc.id)
           setAccountType(defaultAcc.type)
@@ -202,6 +203,8 @@ export default function TradingPage() {
     const targetType = accountType === 'demo' ? 'real' : 'demo'
     const targetAccount = accounts.find(acc => acc.type === targetType)
     if (targetAccount) {
+      setBalance(0)
+      setCurrency(targetAccount.currency || 'USD')
       setAccountId(targetAccount.id)
       localStorage.setItem('deriv_selected_account_id', targetAccount.id)
       setAccountType(targetAccount.type)
