@@ -479,8 +479,21 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         // After a loss, require independent markets to agree on the same exact
         // contract direction. The confirmation requirement rises with the
         // consecutive-loss streak; it is not a probability or score threshold.
-        const postLossQueue = postLossValidationAtRef.current
-          ? refreshedQueue.filter(candidate => hasPostLossMarketConsensus(candidate, refreshedQueue, lossStreak))
+        const postLossAt = postLossValidationAtRef.current
+        // Candidate-label agreement alone is not post-loss evidence. Every
+        // market contributing to consensus must independently qualify after
+        // settlement and accumulate a full fresh live-tick sample.
+        const postLossFreshQueue = postLossAt
+          ? refreshedQueue.filter(candidate => {
+              const symbol = candidate.symbol || candidate.signal?.symbol || candidate.signal?.market
+              if (!symbol || Number(lastLiveAtRef.current[symbol] || 0) <= postLossAt) return false
+              const ticksSinceLoss = Number(liveTickCountRef.current[symbol] || 0)
+                - Number(postLossLiveTickCountsRef.current[symbol] || 0)
+              return ticksSinceLoss >= 10
+            })
+          : refreshedQueue
+        const postLossQueue = postLossAt
+          ? postLossFreshQueue.filter(candidate => hasPostLossMarketConsensus(candidate, postLossFreshQueue, lossStreak))
           : refreshedQueue
         const currentTarget = selectNextEligibleCandidate(postLossQueue, entryGuardRef.current, {
           postLossAt: postLossValidationAtRef.current,
@@ -488,7 +501,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           lastLiveAtBySymbol: lastLiveAtRef.current,
           liveTickCountBySymbol: liveTickCountRef.current,
           postLossTickCountsBySymbol: postLossLiveTickCountsRef.current,
-          minimumPostLossTicks: 2,
+          minimumPostLossTicks: 10,
           excludedCandidateKeys: rejectedCandidatesRef.current.keys
         })
         if (!currentTarget) {
