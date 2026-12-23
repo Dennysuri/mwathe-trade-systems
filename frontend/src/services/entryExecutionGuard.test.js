@@ -56,6 +56,12 @@ test('post-loss selection waits for a newer full research pass', () => {
   }), null);
 });
 
+test('candidate execution key includes contract fields nested inside signal', () => {
+  const first = candidate('1HZ25V', 'Over');
+  const second = candidate('1HZ25V', 'Under');
+  assert.notEqual(candidateExecutionKey(first), candidateExecutionKey(second));
+});
+
 test('candidate execution key distinguishes market and contract setup for same-scan retries', () => {
   const first = candidate('1HZ25V', 'Over');
   const second = candidate('1HZ50V', 'Over');
