@@ -34,6 +34,7 @@ export default function TradingPage() {
   const [accountType, setAccountType] = useState('real')
   const [accountId, setAccountId] = useState('')
   const [isConnected, setIsConnected] = useState(false)
+  const accountSocketRef = useRef(null)
   const [accounts, setAccounts] = useState([])
   const [signals, setSignals] = useState([])
   const [dennyAnalysisConnected, setDennyAnalysisConnected] = useState(false)
@@ -63,6 +64,7 @@ export default function TradingPage() {
       if (!wsUrl) throw new Error('No WebSocket URL')
 
       const websocket = new WebSocket(wsUrl)
+      accountSocketRef.current = websocket
       websocket.onopen = () => websocket.send(JSON.stringify({ balance: 1, subscribe: 1, req_id: 1 }))
       websocket.onmessage = (event) => {
         try {
@@ -122,7 +124,7 @@ export default function TradingPage() {
   const handleSignalGenerated = (signal) => { setSignals(prev => prev.some(item => item.id === signal.id) ? prev : [signal, ...prev].slice(0, 100)) }
   const handleResetSignals = () => { setSignals([]) }
   const handleBalanceUpdate = (newBalance) => { setBalance(newBalance) }
-  const handleDisconnect = () => { localStorage.removeItem('deriv_access_token'); setIsConnected(false); setAccountId(''); setAccounts([]); navigate('/navigation') }
+  const handleDisconnect = () => { if (accountSocketRef.current) { accountSocketRef.current.close(); accountSocketRef.current = null }; localStorage.removeItem('deriv_access_token'); setIsConnected(false); setAccountId(''); setAccounts([]); navigate('/navigation') }
 
   useEffect(() => { return () => { if (intervalRef.current) clearInterval(intervalRef.current) } }, [])
   const token = localStorage.getItem('deriv_access_token')
