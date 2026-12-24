@@ -224,6 +224,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           historyLoadInFlightRef.current = false
           liveTickDataRef.current = {}
           liveTickCountRef.current = {}
+          if (postLossValidationAtRef.current > 0) postLossLiveTickCountsRef.current = {}
           lastLiveAtRef.current = {}
           historySeededRef.current = {}
           pendingLiveTicksRef.current = {}
