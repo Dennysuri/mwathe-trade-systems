@@ -24,7 +24,7 @@ function hasQualifiedMarketEvidence(candidate) {
     const baseline = Number(evidence.baseline);
     const recent = Number(evidence.recentObserved);
     const older = Number(evidence.olderObserved);
-    return Number(evidence.sampleSize) >= 200
+    return Number(evidence.sampleSize) >= 100
       && Number(evidence.conservativeEdge) > 0
       && reportCandidate.consistentAcrossWindows === true
       && Number.isFinite(baseline)
