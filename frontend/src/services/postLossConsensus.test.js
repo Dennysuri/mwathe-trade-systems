@@ -14,7 +14,7 @@ const digitCandidate = (symbol, overrides = {}) => {
       ...overrides
     }
   };
-  return { symbol, signal, qualified: true, report: { candidate: reportCandidate } };
+  return { symbol, signal, qualified: true, postLossEvidence: true, report: { candidate: reportCandidate } };
 };
 
 test('post-loss market agreement rises with the losing streak and caps at three markets', () => {
@@ -45,10 +45,21 @@ test('matching option labels do not count when a peer lacks its own positive con
   assert.equal(hasPostLossMarketConsensus(first, [first, weakPeer], 1), false);
 });
 
+test('post-loss digit evidence must contain both fresh 50-observation windows', () => {
+  const first = digitCandidate('1HZ30V', { sampleSize: 99 });
+  assert.equal(hasPostLossMarketConsensus(first, [first, digitCandidate('1HZ50V')], 1), false);
+});
+
 test('matching option labels do not count when a peer fails recent/older window consistency', () => {
   const first = digitCandidate('1HZ30V');
   const driftingPeer = digitCandidate('1HZ50V', { olderObserved: 0.58 });
   assert.equal(hasPostLossMarketConsensus(first, [first, driftingPeer], 1), false);
+});
+
+test('pre-loss research evidence cannot authorize a post-loss entry', () => {
+  const first = digitCandidate('1HZ30V');
+  first.postLossEvidence = false;
+  assert.equal(hasPostLossMarketConsensus(first, [first, digitCandidate('1HZ50V')], 1), false);
 });
 
 test('matching option labels do not count without a complete independent research candidate', () => {

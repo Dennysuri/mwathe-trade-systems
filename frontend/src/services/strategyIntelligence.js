@@ -220,7 +220,8 @@ function rankOpportunity(strategies, config) {
 
 export async function evaluateStrategyEnsemble(prices, config = {}) {
   const clean = (prices || []).map(Number).filter(Number.isFinite);
-  const min = config.tradeType === 'Digits' ? 200 : 80;
+  const minimumDigitEvidenceSamples = Math.max(100, Number(config.minimumDigitEvidenceSamples) || 200);
+  const min = config.tradeType === 'Digits' ? minimumDigitEvidenceSamples : 80;
   if (clean.length < min) return {
     ready: false, tradable: false, sampleSize: clean.length, strategies: [],
     candidate: null, reasons: [`Building live sample: ${clean.length}/${min} observations.`],
@@ -240,7 +241,7 @@ export async function evaluateStrategyEnsemble(prices, config = {}) {
   // Digit candidates must show a statistically conservative edge over the exact contract baseline.
   // A neutral score or a noisy point estimate is not enough to authorize a candidate.
   const hasDigitStrategies = strategies.some(strategy => strategy.family === 'digit-distribution');
-  const digitEvidenceBacked = !hasDigitStrategies || (Number(candidate?.evidence?.sampleSize) >= 200
+  const digitEvidenceBacked = !hasDigitStrategies || (Number(candidate?.evidence?.sampleSize) >= minimumDigitEvidenceSamples
     && Number(candidate?.evidence?.conservativeEdge) > 0);
   const digitConsistencyBacked = !hasDigitStrategies || candidate?.consistentAcrossWindows === true;
   const promising = Boolean(candidate && candidate.option !== 'Both' && candidate.score >= 50

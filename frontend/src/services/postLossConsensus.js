@@ -12,7 +12,7 @@ const profileKey = signal => [
 ].join('|');
 
 function hasQualifiedMarketEvidence(candidate) {
-  if (!candidate || candidate.qualified !== true) return false;
+  if (!candidate || candidate.qualified !== true || candidate.postLossEvidence !== true) return false;
   const reportCandidate = candidate.report?.candidate;
   if (!reportCandidate || reportCandidate.option !== (candidate.signal || candidate).option) return false;
   const evidence = reportCandidate.evidence;
@@ -24,7 +24,7 @@ function hasQualifiedMarketEvidence(candidate) {
     const baseline = Number(evidence.baseline);
     const recent = Number(evidence.recentObserved);
     const older = Number(evidence.olderObserved);
-    return Number(evidence.sampleSize) >= 200
+    return Number(evidence.sampleSize) >= 100
       && Number(evidence.conservativeEdge) > 0
       && reportCandidate.consistentAcrossWindows === true
       && Number.isFinite(baseline)
