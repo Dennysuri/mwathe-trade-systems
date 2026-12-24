@@ -12,7 +12,7 @@ const profileKey = signal => [
 ].join('|');
 
 function hasQualifiedMarketEvidence(candidate) {
-  if (!candidate || candidate.qualified !== true) return false;
+  if (!candidate || candidate.qualified !== true || candidate.postLossEvidence !== true) return false;
   const reportCandidate = candidate.report?.candidate;
   if (!reportCandidate || reportCandidate.option !== (candidate.signal || candidate).option) return false;
   const evidence = reportCandidate.evidence;
