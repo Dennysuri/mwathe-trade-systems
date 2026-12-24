@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { Play, Square, RefreshCw, Terminal, AlertCircle, TrendingUp, Target, ShieldCheck, Zap } from 'lucide-react'
 import { buildProposal, VOLATILITY_MARKETS } from '../services/tradingCore'
 import { recordTradeResult } from '../services/tradeHistory'
-import { validateEntryWindow } from '../services/strategyIntelligence'
+import { validateEntryWindow, evaluateStrategyEnsemble } from '../services/strategyIntelligence'
 import { evaluateForwardCalibrationGate } from '../services/forwardCalibrationGate'
 import { validateLiveOpportunity } from '../services/liveOpportunityEngine'
 import { rankLiveStrategyUniverse } from '../services/strategyUniverse'
@@ -76,6 +76,8 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
   const proposalBackoffMsRef = useRef(3000)
   const postLossValidationAtRef = useRef(0)
   const postLossLiveTickCountsRef = useRef({})
+  // Only ticks received after the last losing settlement may validate recovery.
+  const postLossLivePricesRef = useRef({})
   const lastResearchNoticeRef = useRef('')
   const lastCalibrationNoticeRef = useRef('')
   const balanceWaitLoggedRef = useRef(false)
@@ -186,6 +188,9 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
                 liveTickDataRef.current[symbol] = appendTickBuffer(liveTickDataRef.current[symbol], msg.tick.quote)
                 lastLiveAtRef.current[symbol] = Date.now()
                 liveTickCountRef.current[symbol] = (liveTickCountRef.current[symbol] || 0) + 1
+                if (postLossValidationAtRef.current > 0) {
+                  postLossLivePricesRef.current[symbol] = appendTickBuffer(postLossLivePricesRef.current[symbol], msg.tick.quote, 100)
+                }
               } else {
                 pendingLiveTicksRef.current[symbol] = appendTickBuffer(pendingLiveTicksRef.current[symbol], msg.tick.quote)
               }
@@ -484,13 +489,48 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         // market contributing to consensus must independently qualify after
         // settlement and accumulate a full fresh live-tick sample.
         const postLossFreshQueue = postLossAt
-          ? refreshedQueue.filter(candidate => {
+          ? (await Promise.all(refreshedQueue.map(async candidate => {
               const symbol = candidate.symbol || candidate.signal?.symbol || candidate.signal?.market
-              if (!symbol || Number(lastLiveAtRef.current[symbol] || 0) <= postLossAt) return false
+              if (!symbol || Number(lastLiveAtRef.current[symbol] || 0) <= postLossAt) return null
               const ticksSinceLoss = Number(liveTickCountRef.current[symbol] || 0)
                 - Number(postLossLiveTickCountsRef.current[symbol] || 0)
-              return ticksSinceLoss >= 10
-            })
+              const freshPrices = postLossLivePricesRef.current[symbol] || []
+              // Digits need two non-overlapping 50-observation windows; other
+              // contract families retain their existing 80-observation minimum.
+              const requiredFreshSamples = researchConfigRef.current.tradeType === 'Digits' ? 100 : 80
+              if (ticksSinceLoss < 10 || freshPrices.length < requiredFreshSamples) return null
+              const freshReport = await evaluateStrategyEnsemble(freshPrices, {
+                ...researchConfigRef.current,
+                symbol,
+                minimumDigitEvidenceSamples: 100
+              })
+              if (!freshReport.ready || !freshReport.candidate) return null
+              const createdAt = Date.now()
+              const duration = Number(candidate.signal?.duration || researchConfigRef.current.duration || 1)
+              const timeframeUnit = candidate.signal?.timeframeUnit || researchConfigRef.current.timeframeUnit || 'Ticks'
+              const durationSeconds = timeframeUnit === 'Hours' ? duration * 3600
+                : timeframeUnit === 'Days' ? duration * 86400
+                  : timeframeUnit === 'Minutes' ? duration * 60 : duration
+              const entryPoint = freshPrices.at(-1)
+              const signal = {
+                ...candidate.signal,
+                option: freshReport.candidate.option,
+                setupScore: freshReport.candidate.score,
+                createdAt,
+                entryPoint,
+                entryDigit: researchConfigRef.current.tradeType === 'Digits'
+                  ? Number(String(entryPoint).split('.').at(-1).slice(-1)) : candidate.signal?.entryDigit,
+                expiryEpoch: Math.floor(createdAt / 1000) + Math.max(1, durationSeconds)
+              }
+              return {
+                ...candidate,
+                qualified: true,
+                score: freshReport.candidate.score,
+                report: freshReport,
+                signal,
+                postLossEvidence: true
+              }
+            }))).filter(Boolean)
           : refreshedQueue
         const postLossQueue = postLossAt
           ? postLossFreshQueue.filter(candidate => hasPostLossMarketConsensus(candidate, postLossFreshQueue, lossStreak))
@@ -632,6 +672,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
         // Clear it only after Deriv confirms that a new contract was purchased.
         postLossValidationAtRef.current = 0
         postLossLiveTickCountsRef.current = {}
+        postLossLivePricesRef.current = {}
         addLog(`Trade opened: ${signal.market} — ${signal.option} — ${requestedStake.toFixed(2)}.`)
         
         const contractResult = await monitorContract(buyRes.buy.contract_id); if (!contractResult) break
@@ -654,6 +695,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
           recordSettledSetup(entryGuardRef.current, signal, settledLiveTickCount, false)
           postLossValidationAtRef.current = Date.now()
           postLossLiveTickCountsRef.current = { ...liveTickCountRef.current }
+          postLossLivePricesRef.current = {}
         }
         // A broker-confirmed settlement must be visible before evaluating the next stake.
         setTotalTrades(totalTradesRef.current)
@@ -709,6 +751,7 @@ export default function AutomatedBot({ token, accountId, accountType = 'real', o
     proposalBackoffMsRef.current = 3000
     postLossValidationAtRef.current = 0
     postLossLiveTickCountsRef.current = {}
+    postLossLivePricesRef.current = {}
     rejectedCandidatesRef.current = { researchUpdatedAt: 0, keys: new Set() }
     lastCalibrationNoticeRef.current = ''
     balanceWaitLoggedRef.current = false
